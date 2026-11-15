@@ -1,11 +1,17 @@
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import serializers
 
 from bolsas.models import StatusBolsa
 from selecao.models import DesistenciaVaga, IndicacaoBolsista, PublicacaoResultado
 from server.validators import validar_upload
 
-from .comprovantes import dados_do_comprovante, protocolo_da_inscricao
+from .comprovantes import (
+    dados_do_comprovante,
+    dados_do_comprovante_recurso,
+    protocolo_da_inscricao,
+    protocolo_do_recurso,
+)
 from .models import (
     EXTENSOES_DOCUMENTO,
     AnexoRecurso,
@@ -64,7 +70,16 @@ class InscricaoSerializer(serializers.ModelSerializer):
     bolsa_tipo_display = serializers.CharField(source="bolsa.get_tipo_display", read_only=True)
     projeto_titulo = serializers.CharField(source="bolsa.projeto.titulo", read_only=True)
     edital_nome = serializers.CharField(source="bolsa.edital.nome", read_only=True)
+    bolsa_modalidade = serializers.CharField(source="bolsa.modalidade", read_only=True)
+    bolsa_carga_horaria_semanal = serializers.IntegerField(
+        source="bolsa.carga_horaria_semanal", read_only=True
+    )
+    bolsa_valor_mensal = serializers.DecimalField(
+        source="bolsa.valor_mensal", max_digits=10, decimal_places=2, read_only=True
+    )
     documentos = DocumentoSerializer(many=True, read_only=True)
+    recurso = serializers.SerializerMethodField()
+    prazo_recurso = serializers.SerializerMethodField()
     prazo_inscricao_encerrado = serializers.SerializerMethodField()
     resultado_selecao = serializers.SerializerMethodField()
     protocolo = serializers.SerializerMethodField()
@@ -78,6 +93,9 @@ class InscricaoSerializer(serializers.ModelSerializer):
             "projeto_titulo",
             "edital_nome",
             "bolsa_tipo_display",
+            "bolsa_modalidade",
+            "bolsa_carga_horaria_semanal",
+            "bolsa_valor_mensal",
             "status",
             "status_display",
             "termos_aceitos",
@@ -86,6 +104,8 @@ class InscricaoSerializer(serializers.ModelSerializer):
             "data_envio",
             "data_cancelamento",
             "documentos",
+            "recurso",
+            "prazo_recurso",
             "justificativa_indeferimento",
             "data_decisao",
             "prazo_inscricao_encerrado",
@@ -102,6 +122,26 @@ class InscricaoSerializer(serializers.ModelSerializer):
             "justificativa_indeferimento",
             "data_decisao",
         ]
+
+    def get_recurso(self, inscricao):
+        """Último recurso contra o indeferimento, para o card mostrar a situação."""
+        recursos = sorted(inscricao.recursos.all(), key=lambda recurso: recurso.criado_em)
+        if not recursos:
+            return None
+        ultimo = recursos[-1]
+        return {"id": ultimo.id, "status": ultimo.status}
+
+    def get_prazo_recurso(self, inscricao):
+        """Janela de recurso contra o indeferimento, com os dias contados pelo servidor."""
+        edital = inscricao.bolsa.edital
+        fim = edital.data_recurso_homologacao_fim
+        if inscricao.status != StatusInscricao.INDEFERIDA or fim is None:
+            return None
+        return {
+            "fim": fim,
+            "aberto": edital.janela_recurso_homologacao_aberta(),
+            "dias": (fim - timezone.localdate()).days,
+        }
 
     def get_protocolo(self, inscricao):
         return protocolo_da_inscricao(inscricao)
@@ -299,7 +339,19 @@ class RecursoSerializer(serializers.ModelSerializer):
     inscricao = serializers.IntegerField(source="inscricao_id", read_only=True)
     projeto_titulo = serializers.CharField(source="inscricao.bolsa.projeto.titulo", read_only=True)
     edital_nome = serializers.CharField(source="inscricao.bolsa.edital.nome", read_only=True)
+    bolsa_modalidade = serializers.CharField(source="inscricao.bolsa.modalidade", read_only=True)
+    bolsa_carga_horaria_semanal = serializers.IntegerField(
+        source="inscricao.bolsa.carga_horaria_semanal", read_only=True
+    )
     aluno_nome = serializers.SerializerMethodField()
+    protocolo = serializers.SerializerMethodField()
+    comprovante = serializers.SerializerMethodField()
+
+    def get_protocolo(self, recurso):
+        return protocolo_do_recurso(recurso)
+
+    def get_comprovante(self, recurso):
+        return dados_do_comprovante_recurso(recurso)
 
     def get_status(self, recurso):
         # Expiração é derivada do prazo; o recurso continua aguardando julgamento.
@@ -322,7 +374,11 @@ class RecursoSerializer(serializers.ModelSerializer):
             "inscricao",
             "projeto_titulo",
             "edital_nome",
+            "bolsa_modalidade",
+            "bolsa_carga_horaria_semanal",
             "aluno_nome",
+            "protocolo",
+            "comprovante",
             "etapa",
             "justificativa",
             "motivo_contestado",

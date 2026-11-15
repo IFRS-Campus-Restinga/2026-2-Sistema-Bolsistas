@@ -87,6 +87,20 @@ class EditalAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(Edital.objects.get().status, Edital.Status.RASCUNHO)
 
+    def test_lista_traz_as_fases_do_cronograma_com_a_atual(self):
+        hoje = timezone.localdate()
+        Edital.objects.create(
+            **self.dados,
+            data_fechamento_inscricoes=hoje - timedelta(days=1),
+            data_homologacao=hoje + timedelta(days=3),
+        )
+        self.client.force_authenticate(user=self.coordenador)
+
+        cronograma = self.client.get(self.url).data[0]["cronograma"]
+
+        self.assertEqual(cronograma["fases"][0]["rotulo"], "Inscrições")
+        self.assertEqual(cronograma["atual"], 1)
+
     def test_coordenador_pode_listar_editais(self):
         self.client.force_authenticate(user=self.coordenador)
         primeiro = Edital.objects.create(**self.dados)
@@ -670,6 +684,17 @@ class ValoresBolsaEditalAPITests(APITestCase):
         bat = next(item for item in response.data if item["modalidade"] == "BAT")
         self.assertEqual(bat["carga_horaria_semanal"], 16)
         self.assertEqual(bat["valor_maximo"], "770.00")
+
+    def test_administrador_consulta_os_valores(self):
+        admin = Usuario.objects.create_user(
+            username="admin_valores", email="adm@example.com", role=Usuario.Role.ADMINISTRADOR
+        )
+        self.client.force_authenticate(user=admin)
+
+        self.assertEqual(self.client.get(self.url).status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.salvar((self.bict_12, "500.00")).status_code, status.HTTP_403_FORBIDDEN
+        )
 
     def test_define_modalidades_e_valores(self):
         response = self.salvar((self.bict_12, "500.00"), (self.bat_16, "770.00"))

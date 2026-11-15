@@ -1,6 +1,5 @@
 import { IFLogo } from './IFLogo'
 import { IconLogOut } from './Icons'
-import { TrocaPerfilDev } from './TrocaPerfilDev'
 
 const ITEM =
   'group flex w-full cursor-pointer items-center gap-2.5 rounded-controle border-0 px-2.5 py-[7px] text-left text-sm leading-[normal] transition-colors'
@@ -74,7 +73,6 @@ export function Sidebar({ role, sections, menuItems = [], active, onNav, onLogou
       </nav>
 
       <div className="border-t border-gray-100 p-2.5">
-        <TrocaPerfilDev />
         <button type="button" onClick={onLogout} className={ITEM_NORMAL}>
           <span className="shrink-0 text-gray-400 group-hover:text-gray-600">
             <IconLogOut />

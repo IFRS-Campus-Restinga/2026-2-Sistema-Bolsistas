@@ -77,6 +77,10 @@ export function entrarComoPerfilDev(papel) {
   return apiFetch(`/dev/login/${papel}/`, { method: 'POST' })
 }
 
+export function listarUsuariosDev() {
+  return apiFetch('/dev/usuarios/')
+}
+
 async function adminFetch(path, options = {}) {
   return fetchWithRefresh(ADMIN_BASE, path, options)
 }

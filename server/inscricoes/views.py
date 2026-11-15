@@ -16,7 +16,12 @@ from bolsas.serializers import BolsaSerializer
 from editais.models import Edital
 from notificacoes.services import Destino, Notificacao, coordenador_do_projeto
 
-from .comprovantes import pdf_do_comprovante, protocolo_da_inscricao
+from .comprovantes import (
+    pdf_do_comprovante,
+    pdf_do_comprovante_recurso,
+    protocolo_da_inscricao,
+    protocolo_do_recurso,
+)
 from .models import (
     AnexoRecurso,
     Documento,
@@ -64,7 +69,7 @@ class InscricaoListCreateView(generics.ListCreateAPIView):
             Inscricao.objects.select_related(
                 "aluno__perfil_aluno", "bolsa__projeto", "bolsa__edital"
             )
-            .prefetch_related("documentos")
+            .prefetch_related("documentos", "recursos")
             .filter(aluno=self.request.user)
         )
 
@@ -81,7 +86,7 @@ class InscricaoDetailView(generics.RetrieveUpdateDestroyAPIView):
             Inscricao.objects.select_related(
                 "aluno__perfil_aluno", "bolsa__projeto", "bolsa__edital"
             )
-            .prefetch_related("documentos")
+            .prefetch_related("documentos", "recursos")
             .filter(aluno=self.request.user)
         )
 
@@ -390,6 +395,25 @@ class ComprovanteInscricaoView(APIView):
         return resposta
 
 
+class ComprovanteRecursoView(APIView):
+    """PDF do comprovante de recurso, só para o aluno que interpôs."""
+
+    permission_classes = [IsAuthenticated, IsAluno]
+
+    def get(self, request, pk):
+        recurso = get_object_or_404(
+            Recurso.objects.select_related(
+                "inscricao__aluno__perfil_aluno", "inscricao__bolsa__projeto"
+            ).prefetch_related("anexos"),
+            pk=pk,
+            inscricao__aluno=request.user,
+        )
+        resposta = HttpResponse(pdf_do_comprovante_recurso(recurso), content_type="application/pdf")
+        nome = f"comprovante-{protocolo_do_recurso(recurso)}.pdf"
+        resposta["Content-Disposition"] = f'attachment; filename="{nome}"'
+        return resposta
+
+
 class DocumentoArquivoView(APIView):
     permission_classes = [IsAuthenticated, IsAluno | IsCoordenadorProjeto]
 
@@ -627,7 +651,9 @@ class RecursosListView(APIView):
                 raise ValidationError({"bolsa": "Informe o id numérico da bolsa."})
             recursos = recursos.filter(inscricao__bolsa_id=bolsa)
         recursos = recursos.select_related(
-            "inscricao__aluno", "inscricao__bolsa__projeto", "inscricao__bolsa__edital"
+            "inscricao__aluno__perfil_aluno",
+            "inscricao__bolsa__projeto",
+            "inscricao__bolsa__edital",
         ).prefetch_related("anexos")
         return Response(RecursoSerializer(recursos, many=True, context={"request": request}).data)
 

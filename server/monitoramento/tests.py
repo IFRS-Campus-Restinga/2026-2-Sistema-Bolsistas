@@ -400,6 +400,17 @@ class ContadoresMenuTests(APITestCase):
 
         self.assertEqual(self.contadores(self.aluno), {"convites": 1})
 
+    def test_aluno_ve_convite_com_documentacao_devolvida(self):
+        ConviteVinculoDireto.objects.create(
+            bolsa=self.bolsa,
+            aluno=self.aluno,
+            coordenador_solicitante=self.coordenador,
+            status=StatusConvite.EM_PREENCHIMENTO,
+            justificativa_rejeicao="Comprovante de matrícula vencido.",
+        )
+
+        self.assertEqual(self.contadores(self.aluno), {"convites": 1})
+
     def test_coordenador_de_projeto_ve_selecao_convites_e_finalizacao(self):
         pendente = Inscricao.objects.create(
             aluno=self.aluno, bolsa=self.bolsa, status=StatusInscricao.PENDENTE

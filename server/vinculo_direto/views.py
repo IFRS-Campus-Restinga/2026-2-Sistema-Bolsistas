@@ -267,7 +267,7 @@ class MeusConvitesView(generics.ListAPIView):
     def get_queryset(self):
         return (
             ConviteVinculoDireto.objects.filter(aluno=self.request.user)
-            .select_related("bolsa__projeto", "bolsa__edital")
+            .select_related("bolsa__projeto", "bolsa__edital", "coordenador_solicitante")
             .prefetch_related("documentos")
         )
 

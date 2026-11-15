@@ -59,6 +59,7 @@ class ConviteSerializer(serializers.ModelSerializer):
     aluno_nome = serializers.SerializerMethodField()
     aluno_email = serializers.EmailField(source="aluno.email", read_only=True)
     documentos = DocumentoConviteSerializer(many=True, read_only=True)
+    bolsa_resumo = serializers.SerializerMethodField()
 
     class Meta:
         model = ConviteVinculoDireto
@@ -82,6 +83,7 @@ class ConviteSerializer(serializers.ModelSerializer):
             "data_decisao",
             "justificativa_rejeicao",
             "documentos",
+            "bolsa_resumo",
         ]
         read_only_fields = [
             "id",
@@ -92,6 +94,23 @@ class ConviteSerializer(serializers.ModelSerializer):
             "data_decisao",
             "justificativa_rejeicao",
         ]
+
+    def get_bolsa_resumo(self, convite):
+        """O que o card de bolsa do aluno mostra, mais quem convidou."""
+        bolsa = convite.bolsa
+        return {
+            "id": bolsa.id,
+            "modalidade": bolsa.modalidade,
+            "modalidade_display": bolsa.get_modalidade_display(),
+            "carga_horaria_semanal": bolsa.carga_horaria_semanal,
+            "valor_mensal": f"{bolsa.valor_mensal:.2f}",
+            "status": bolsa.status,
+            "tipo_display": bolsa.get_tipo_display(),
+            "quantidade_vagas": bolsa.quantidade_vagas,
+            "projeto_titulo": bolsa.projeto.titulo,
+            "edital_ano_codigo": bolsa.edital.ano_codigo,
+            "coordenador_nome": convite.coordenador_solicitante.nome,
+        }
 
     def get_aluno_nome(self, convite):
         aluno = convite.aluno

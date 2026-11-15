@@ -247,7 +247,11 @@ class ValoresBolsaEditalView(APIView):
     def get_permissions(self):
         if self.request.method == "PUT":
             return [IsAuthenticated(), IsCoordenadorArea()]
-        return [IsAuthenticated(), (IsCoordenadorProjeto | IsCoordenadorArea)()]
+        # O administrador consulta os valores no painel do edital.
+        return [
+            IsAuthenticated(),
+            (IsCoordenadorProjeto | IsCoordenadorArea | IsAdministrador)(),
+        ]
 
     def get(self, request, pk):
         edital = get_object_or_404(Edital, pk=pk)

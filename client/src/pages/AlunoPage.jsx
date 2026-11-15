@@ -78,6 +78,8 @@ function useDadosBancarios(active) {
 
 export default function AlunoPage({ me, initials, onVoltarHub }) {
   const [active, setActive] = useState('dashboard')
+  // Inscrição escolhida em "Interpor recurso": Meus recursos já abre o formulário dela.
+  const [recursoPara, setRecursoPara] = useState(null)
   const banco = useDadosBancarios(active)
 
   return (
@@ -105,9 +107,17 @@ export default function AlunoPage({ me, initials, onVoltarHub }) {
       {active === 'bolsas' && <BolsasDisponiveisPage />}
 
       {active === 'inscricoes' && (
-        <MinhasInscricoesPage onHistorico={() => setActive('recursos')} />
+        <MinhasInscricoesPage
+          onNav={setActive}
+          onRecurso={(inscricaoId) => {
+            setRecursoPara(inscricaoId)
+            setActive('recursos')
+          }}
+        />
       )}
-      {active === 'recursos' && <MeusRecursosPage />}
+      {active === 'recursos' && (
+        <MeusRecursosPage inscricaoInicial={recursoPara} onConsumido={() => setRecursoPara(null)} />
+      )}
       {active === 'convites' && <ConvitesPage />}
       {active === 'minha-bolsa' && <MinhaBolsaPage onNav={setActive} />}
       {active === 'minha-frequencia' && <MinhaFrequenciaPage />}

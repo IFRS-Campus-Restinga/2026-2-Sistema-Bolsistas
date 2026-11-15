@@ -68,6 +68,7 @@ def validar_cronograma(attrs, instance=None, obrigatorio=False):
 class EditalSerializer(serializers.ModelSerializer):
     prazo_inscricao_encerrado = serializers.SerializerMethodField()
     total_bolsas = serializers.SerializerMethodField()
+    cronograma = serializers.SerializerMethodField()
 
     class Meta:
         model = Edital
@@ -79,6 +80,7 @@ class EditalSerializer(serializers.ModelSerializer):
             "status",
             "prazo_inscricao_encerrado",
             "total_bolsas",
+            "cronograma",
             *CAMPOS_CRONOGRAMA,
             "dia_limite_frequencia",
         ]
@@ -96,6 +98,10 @@ class EditalSerializer(serializers.ModelSerializer):
         # Na lista vem anotado; no detalhe, conta direto.
         total = getattr(edital, "total_bolsas", None)
         return edital.bolsas.count() if total is None else total
+
+    def get_cronograma(self, edital):
+        """Fases com a atual calculada no servidor, para o cartão do edital."""
+        return edital.fases_do_cronograma()
 
     def get_prazo_inscricao_encerrado(self, edital):
         if edital.data_fechamento_inscricoes is None:

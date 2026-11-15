@@ -14,8 +14,9 @@ import { Tag } from './Tag'
  *   selected    — destaca o card escolhido
  *   footer      — rodapé (ex.: "4 inscritos · 2 a analisar")
  *   meta        — conteúdo à direita do valor
+ *   children    — conteúdo extra no corpo, abaixo do valor (ex.: documentos do convite)
  */
-export function BolsaCard({ bolsa, selected, onClick, showProjeto, footer, meta }) {
+export function BolsaCard({ bolsa, selected, onClick, showProjeto, footer, meta, children }) {
   const vagas = bolsa.quantidade_vagas
   return (
     <Card onClick={onClick} selected={selected} padded={false} className="flex flex-col">
@@ -54,6 +55,7 @@ export function BolsaCard({ bolsa, selected, onClick, showProjeto, footer, meta 
           </span>
           {meta}
         </div>
+        {children}
       </div>
       {footer && <div className="mt-auto border-t border-gray-100 px-4 py-2.5">{footer}</div>}
     </Card>

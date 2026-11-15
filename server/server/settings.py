@@ -135,7 +135,8 @@ WSGI_APPLICATION = "server.wsgi.application"
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        # DB_NAME troca o banco, ex.: o de apresentação (manage.py popular_apresentacao).
+        "NAME": BASE_DIR / env("DB_NAME", default="db.sqlite3"),
         "OPTIONS": {
             "timeout": 20,
             "init_command": "PRAGMA journal_mode=WAL;",
@@ -181,7 +182,7 @@ STATIC_URL = "assets/"
 
 # Uploads (documentos de inscrição, ementa das bolsas)
 MEDIA_URL = "media/"
-MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_ROOT = BASE_DIR / env("MEDIA_DIR", default="media")
 
 STATICFILES_DIRS = [
     BASE_DIR.parent / "client" / "dist" / "assets",

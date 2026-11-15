@@ -19,9 +19,11 @@ from vinculo_direto.models import ConviteVinculoDireto, StatusConvite
 
 
 def _aluno(usuario):
+    # Convites que esperam o aluno: responder ou enviar (ou reenviar) a documentação.
     return {
         "convites": ConviteVinculoDireto.objects.filter(
-            aluno=usuario, status=StatusConvite.PENDENTE
+            aluno=usuario,
+            status__in=[StatusConvite.PENDENTE, StatusConvite.EM_PREENCHIMENTO],
         ).count(),
     }
 

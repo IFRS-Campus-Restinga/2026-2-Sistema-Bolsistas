@@ -3,6 +3,7 @@ import { editaisFetch } from '../api'
 import { Alert, DataTable, PageHeader, StatusPill, Tabs } from '../components'
 import { formatarData } from '../utils/dataHora'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
+import EditalAdminDrawer from './EditalAdminDrawer'
 
 // Arquivado aparece como "Encerrado" e fica escondido até marcar "Mostrar arquivados".
 const ABAS = {
@@ -23,6 +24,7 @@ export default function AdminEditaisPage() {
   const [erro, setErro] = useState('')
   const [aba, setAba] = useState('todos')
   const [mostrarArquivados, setMostrarArquivados] = useState(false)
+  const [aberto, setAberto] = useState(null)
 
   useEffect(() => {
     let ativo = true
@@ -69,7 +71,10 @@ export default function AdminEditaisPage() {
 
   return (
     <>
-      <PageHeader title="Editais" description="Todos os editais do campus." />
+      <PageHeader
+        title="Editais"
+        description="Todos os editais do campus. Clique em um edital para ver o cronograma, os valores e o histórico de prazos."
+      />
 
       {erro && <Alert tone="error">{erro}</Alert>}
 
@@ -98,9 +103,12 @@ export default function AdminEditaisPage() {
       <DataTable
         columns={['Edital', 'Código', 'Inscrições', 'Bolsas', 'Situação']}
         rows={linhas}
+        onRowClick={(indice) => setAberto(visiveis[indice])}
         loading={carregando}
         emptyMessage={editais.length ? 'Nenhum edital nesta aba.' : 'Nenhum edital cadastrado.'}
       />
+
+      {aberto && <EditalAdminDrawer edital={aberto} onFechar={() => setAberto(null)} />}
     </>
   )
 }

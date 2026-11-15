@@ -630,6 +630,46 @@ class RecursosTests(APITestCase):
             format="json",
         )
 
+    def test_minhas_inscricoes_trazem_a_bolsa_e_o_recurso(self):
+        self.enviar()
+
+        [inscricao] = self.client.get(reverse("inscricoes:lista-criacao")).data
+
+        self.assertEqual(inscricao["bolsa_modalidade"], "BICT")
+        self.assertEqual(inscricao["bolsa_carga_horaria_semanal"], 12)
+        self.assertEqual(inscricao["bolsa_valor_mensal"], "700.00")
+        self.assertEqual(inscricao["recurso"]["status"], "PENDENTE")
+
+    def test_inscricao_indeferida_traz_o_prazo_do_recurso(self):
+        [inscricao] = self.client.get(reverse("inscricoes:lista-criacao")).data
+
+        self.assertTrue(inscricao["prazo_recurso"]["aberto"])
+        self.assertEqual(inscricao["prazo_recurso"]["dias"], 1)
+
+    def test_recurso_tem_protocolo_e_comprovante(self):
+        self.enviar(arquivos=1)
+        recurso = Recurso.objects.get()
+
+        [dados] = self.client.get(reverse("inscricoes:recursos-lista")).data
+
+        enviado = timezone.localtime(recurso.criado_em)
+        self.assertEqual(dados["protocolo"], f"REC-{enviado:%Y%m%d}-{recurso.pk:03d}")
+        self.assertEqual(dados["comprovante"]["situacao"]["status"], "EM_ANALISE")
+        self.assertEqual(dados["comprovante"]["documentos"], ["documento0.pdf"])
+        pdf = self.client.get(reverse("inscricoes:recurso-comprovante", kwargs={"pk": recurso.pk}))
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+
+    def test_outro_aluno_nao_baixa_o_comprovante_do_recurso(self):
+        self.enviar()
+        recurso = Recurso.objects.get()
+        outro = Usuario.objects.create_user(
+            username="outro", email="outro@example.com", role=Usuario.Role.ALUNO
+        )
+        self.client.force_authenticate(outro)
+        url = reverse("inscricoes:recurso-comprovante", kwargs={"pk": recurso.pk})
+        self.assertEqual(self.client.get(url).status_code, 404)
+
     def test_envio_e_julgamento_de_recurso_nao_geram_log_de_auditoria(self):
         self.assertEqual(self.enviar(arquivos=2).status_code, 201)
         self.julgar(Recurso.objects.get())
