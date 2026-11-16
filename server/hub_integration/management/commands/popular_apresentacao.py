@@ -32,8 +32,10 @@ from bolsas.models import (
     Bolsa,
     EditalValorBolsa,
     EtapaAvaliacao,
+    RevisaoBolsa,
     StatusBolsa,
     TipoBolsaModalidade,
+    TipoRevisaoBolsa,
 )
 from bolsistas.comprovantes import protocolo_do_desligamento
 from bolsistas.models import (
@@ -659,6 +661,22 @@ class Command(BaseCommand):
         # Solicitações para a coordenação de área: uma parada há dias, uma recente.
         parada = self.bolsa(self.p_agua, edital, "PESQUISA", "BICT", 8, StatusBolsa.SOLICITADA)
         datar(parada, data_solicitacao=self.momento(-12))
+        # US102: o administrador cobrou a análise da solicitação parada.
+        cobranca = RevisaoBolsa.objects.create(
+            bolsa=parada,
+            tipo=TipoRevisaoBolsa.COBRANCA,
+            mensagem="Esta solicitação está parada há mais de uma semana. Pode analisar?",
+            solicitada_por=self.admin,
+        )
+        datar(cobranca, solicitada_em=self.momento(-2))
+        registrar_log(
+            usuario=self.admin,
+            acao=AcaoAuditoria.INTERVENCAO,
+            entidade=EntidadeAuditoria.BOLSA,
+            entidade_id=parada.pk,
+            descricao=f'Cobrou a análise da bolsa do projeto "{parada.projeto.titulo}". '
+            f"Mensagem: {cobranca.mensagem}",
+        )
         recente = self.bolsa(
             self.p_hortas, edital, "INDISSOCIAVEL", "BAT", 16, StatusBolsa.SOLICITADA
         )

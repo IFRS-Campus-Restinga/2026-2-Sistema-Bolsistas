@@ -17,15 +17,18 @@ from .views import (
     IndeferirInscricaoView,
     InscricaoDetailView,
     InscricaoListCreateView,
+    InscricoesAdministradorView,
     JulgarRecursoView,
     RecursosInscricaoView,
     RecursosListView,
+    ReverterDecisaoInscricaoView,
 )
 
 app_name = "inscricoes"
 
 urlpatterns = [
     path("recursos/", RecursosListView.as_view(), name="recursos-lista"),
+    path("admin/", InscricoesAdministradorView.as_view(), name="admin-lista"),
     path("<int:pk>/bolsa/", BolsaInscricaoDetailView.as_view(), name="inscricao-bolsa"),
     path("<int:inscricao_pk>/recursos/", RecursosInscricaoView.as_view(), name="recursos"),
     path("recursos/<int:pk>/julgar/", JulgarRecursoView.as_view(), name="recurso-julgar"),
@@ -35,6 +38,11 @@ urlpatterns = [
     path("candidatos/<int:pk>/", CandidatoDetailView.as_view(), name="candidato-detalhe"),
     path("<int:pk>/homologar/", HomologarInscricaoView.as_view(), name="homologar"),
     path("<int:pk>/indeferir/", IndeferirInscricaoView.as_view(), name="indeferir"),
+    path(
+        "<int:pk>/reverter-decisao/",
+        ReverterDecisaoInscricaoView.as_view(),
+        name="reverter-decisao",
+    ),
     path("documentos/<int:pk>/decisao/", DecidirDocumentoView.as_view(), name="documento-decisao"),
     path("documentos/<int:pk>/arquivo/", DocumentoArquivoView.as_view(), name="documento-arquivo"),
     path("", InscricaoListCreateView.as_view(), name="lista-criacao"),

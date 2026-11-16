@@ -15,6 +15,7 @@ from .views import (
     HistoricoDecisoesView,
     PendenciasDoCoordenadorView,
     RejeitarBolsaView,
+    RevisaoBolsaView,
 )
 
 app_name = "bolsas"
@@ -28,6 +29,7 @@ urlpatterns = [
     path("<int:pk>/", BolsaDetailView.as_view(), name="detalhe"),
     path("<int:pk>/aprovar/", AprovarBolsaView.as_view(), name="aprovar"),
     path("<int:pk>/rejeitar/", RejeitarBolsaView.as_view(), name="rejeitar"),
+    path("<int:pk>/revisao/", RevisaoBolsaView.as_view(), name="revisao"),
     path("<int:pk>/finalizar/", FinalizarBolsaView.as_view(), name="finalizar"),
     path(
         "<int:pk>/ciencia-finalizacao/",

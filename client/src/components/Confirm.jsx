@@ -11,7 +11,7 @@ import { FormActions, FormField, TextArea } from './FormField'
  *
  * Se `onConfirm` for assíncrono, o diálogo fica aberto com o botão em
  * carregamento até a ação terminar; se ela lançar erro, a mensagem aparece
- * dentro do diálogo. Com `requireReason`, pede um motivo obrigatório, que chega ao
+ * dentro do diálogo. Com `requireReason`, pede um motivo obrigatório (rótulo em `reasonLabel`), que chega ao
  * `onConfirm(motivo)`.
  */
 export function ConfirmProvider({ children }) {
@@ -56,7 +56,7 @@ export function ConfirmProvider({ children }) {
         <Modal title={opts.title} onClose={fechar} width={400}>
           <p className="mb-5 text-sm text-gray-600">{opts.message}</p>
           {opts.requireReason && (
-            <FormField label="Motivo">
+            <FormField label={opts.reasonLabel ?? 'Motivo'}>
               <TextArea
                 rows={3}
                 maxLength={5000}

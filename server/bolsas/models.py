@@ -261,3 +261,62 @@ class EtapaAvaliacao(models.Model):
 def fim_vigencia_efetivo():
     """Expressão do fim da vigência para filtrar e ordenar no banco (bolsa ou edital)."""
     return Coalesce("data_fim_vigencia", "edital__data_fim_vigencia")
+
+
+class TipoRevisaoBolsa(models.TextChoices):
+    COBRANCA = "COBRANCA", "Análise cobrada"
+    REANALISE = "REANALISE", "Reanálise pedida"
+
+
+class RevisaoBolsa(models.Model):
+    """Revisão pedida pelo administrador à coordenação de área (US102).
+
+    Cobrança: a bolsa continua solicitada. Reanálise: a decisão anterior (guardada aqui) foi
+    desfeita e a bolsa voltou para solicitada. A revisão fica ativa até a área decidir.
+    """
+
+    bolsa = models.ForeignKey(Bolsa, on_delete=models.CASCADE, related_name="revisoes")
+    tipo = models.CharField(max_length=10, choices=TipoRevisaoBolsa.choices)
+    mensagem = models.TextField()
+    solicitada_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="revisoes_de_bolsa"
+    )
+    solicitada_em = models.DateTimeField(auto_now_add=True)
+    decisao_anterior_status = models.CharField(max_length=20, blank=True, default="")
+    decisao_anterior_por = models.CharField(max_length=150, blank=True, default="")
+    decisao_anterior_em = models.DateTimeField(null=True, blank=True)
+    decisao_anterior_justificativa = models.TextField(blank=True, default="")
+    resolvida_em = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-solicitada_em", "-id"]
+        verbose_name = "revisão de bolsa"
+        verbose_name_plural = "revisões de bolsa"
+
+    def __str__(self):
+        return f"{self.get_tipo_display()} · bolsa {self.bolsa_id}"
+
+
+def revisao_ativa(bolsa):
+    """Revisão pedida pelo administrador que ainda espera a coordenação de área."""
+    return next((revisao for revisao in bolsa.revisoes.all() if revisao.resolvida_em is None), None)
+
+
+def motivo_bloqueio_revisao(bolsa, total_inscritos=None):
+    """Por que o administrador não pode cobrar nem pedir reanálise (vazio quando pode)."""
+    if bolsa.status == StatusBolsa.SOLICITADA:
+        if revisao_ativa(bolsa):
+            return "A revisão já foi solicitada e aguarda a coordenação de área."
+        return ""
+    if bolsa.status == StatusBolsa.REJEITADA:
+        return ""
+    if bolsa.status == StatusBolsa.ABERTA:
+        if total_inscritos is None:
+            total_inscritos = bolsa.inscricoes.exclude(status__in=["RASCUNHO", "CANCELADA"]).count()
+        if total_inscritos or bolsa.vinculos.exists():
+            return (
+                "A bolsa já tem inscritos ou bolsistas; reabrir a análise deixaria esses "
+                "candidatos sem bolsa."
+            )
+        return ""
+    return "Só bolsas solicitadas, rejeitadas ou abertas sem inscritos podem ser revistas."

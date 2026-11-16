@@ -51,6 +51,37 @@ function BolsaAdminDrawer({ bolsa, onFechar, onAtualizada }) {
   )
   const podeCancelar = !FINALIZADAS.includes(bolsa.status) && !comBolsista
 
+  const revisavel = ['SOLICITADA', 'REJEITADA', 'ABERTA'].includes(bolsa.status)
+  const cobranca = bolsa.status === 'SOLICITADA'
+
+  function pedirRevisao() {
+    confirmar({
+      title: cobranca
+        ? 'Cobrar análise da coordenação de área'
+        : 'Pedir reanálise à coordenação de área',
+      message: cobranca
+        ? 'A coordenação de área recebe uma notificação e a solicitação fica em destaque para ela.'
+        : "A decisão atual é desfeita: a bolsa volta para 'Solicitada' e a coordenação de área decide de novo, vendo a decisão anterior e a sua mensagem.",
+      confirmLabel: cobranca ? 'Enviar cobrança' : 'Pedir reanálise',
+      requireReason: true,
+      reasonLabel: 'Mensagem à coordenação de área',
+      onConfirm: async (mensagem) => {
+        const response = await bolsasFetch(`/${bolsa.id}/revisao/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mensagem }),
+        })
+        const dados = await response.json().catch(() => null)
+        if (!response.ok) throw new Error(mensagemDeErro(dados, 'Não foi possível enviar.'))
+        toast({
+          message: cobranca ? 'Cobrança enviada à coordenação de área.' : 'Reanálise pedida.',
+          tone: 'success',
+        })
+        onAtualizada(dados)
+      },
+    })
+  }
+
   function cancelar() {
     confirmar({
       title: 'Cancelar bolsa',
@@ -79,15 +110,39 @@ function BolsaAdminDrawer({ bolsa, onFechar, onAtualizada }) {
       subtitle={bolsa.projeto_titulo}
       onClose={onFechar}
       footer={
-        !FINALIZADAS.includes(bolsa.status) && (
-          <Button variant="danger" onClick={cancelar} disabled={!podeCancelar}>
-            Cancelar bolsa
-          </Button>
-        )
+        <>
+          {!FINALIZADAS.includes(bolsa.status) && (
+            <Button variant="danger" onClick={cancelar} disabled={!podeCancelar}>
+              Cancelar bolsa
+            </Button>
+          )}
+          {revisavel && (
+            <Button
+              variant="primary"
+              onClick={pedirRevisao}
+              disabled={Boolean(bolsa.motivo_bloqueio_revisao)}
+            >
+              {cobranca ? 'Cobrar análise' : 'Pedir reanálise'}
+            </Button>
+          )}
+        </>
       }
     >
       <div className="space-y-6 p-5">
         <StatusPill status={bolsa.status} />
+        {bolsa.revisao && (
+          <Alert
+            tone="warning"
+            title={`${bolsa.revisao.tipo_display} por ${bolsa.revisao.por} em ${formatarDataHora(bolsa.revisao.em)}`}
+          >
+            {bolsa.revisao.mensagem}
+          </Alert>
+        )}
+        {revisavel && bolsa.motivo_bloqueio_revisao && (
+          <p className="text-xs text-gray-500">
+            Revisão indisponível: {bolsa.motivo_bloqueio_revisao}
+          </p>
+        )}
         {['REJEITADA', 'CANCELADA'].includes(bolsa.status) && bolsa.justificativa_decisao && (
           <Alert
             tone="error"
@@ -213,7 +268,16 @@ export default function AdminBolsasPage() {
           <span key="valor" className="tabular-nums">
             {formatarMoeda(item.valor_mensal)}
           </span>,
-          <StatusPill key="status" status={item.status} />,
+          <span key="status" className="flex flex-wrap items-center gap-1.5">
+            <StatusPill status={item.status} />
+            {item.revisao && (
+              <StatusPill
+                size="sm"
+                tone="warning"
+                label={item.revisao.tipo === 'COBRANCA' ? 'Análise cobrada' : 'Em reanálise'}
+              />
+            )}
+          </span>,
         ])}
       />
       {bolsa && (

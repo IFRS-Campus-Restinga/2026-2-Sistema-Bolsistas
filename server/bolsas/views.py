@@ -30,7 +30,15 @@ from notificacoes.services import (
     coordenadores_da_bolsa,
 )
 
-from .models import Bolsa, EtapaAvaliacao, StatusBolsa, TipoBolsa
+from .models import (
+    Bolsa,
+    EtapaAvaliacao,
+    RevisaoBolsa,
+    StatusBolsa,
+    TipoBolsa,
+    TipoRevisaoBolsa,
+    motivo_bloqueio_revisao,
+)
 from .serializers import (
     BolsaDisponivelSerializer,
     BolsaEdicaoSerializer,
@@ -68,7 +76,7 @@ class BolsaListCreateView(generics.ListCreateAPIView):
         queryset = com_contagem_de_inscricoes(
             Bolsa.objects.select_related(
                 "projeto__coordenador_projeto__usuario", "edital"
-            ).prefetch_related("etapas", "vinculos__aluno")
+            ).prefetch_related("etapas", "vinculos__aluno", "revisoes__solicitada_por")
         )
 
         if user.role == Usuario.Role.COORDENADOR_PROJETO:
@@ -220,6 +228,7 @@ class AprovarBolsaView(APIView):
         bolsa.coordenador_area = request.user.perfil_coordenador_area
         bolsa.data_decisao = timezone.now()
         bolsa.save(update_fields=["status", "coordenador_area", "data_decisao"])
+        bolsa.revisoes.filter(resolvida_em__isnull=True).update(resolvida_em=timezone.now())
 
         registrar_log(
             usuario=request.user,
@@ -341,6 +350,7 @@ class RejeitarBolsaView(APIView):
         bolsa.save(
             update_fields=["status", "coordenador_area", "data_decisao", "justificativa_decisao"]
         )
+        bolsa.revisoes.filter(resolvida_em__isnull=True).update(resolvida_em=timezone.now())
 
         registrar_log(
             usuario=request.user,
@@ -544,4 +554,75 @@ class CancelarBolsaAdministradorView(APIView):
             f'O administrador cancelou a bolsa do projeto "{bolsa.projeto.titulo}". '
             f"Justificativa: {justificativa}"
         ).destino(Destino.PROJETO_PROJETOS).enviar()
+        return Response(BolsaSerializer(bolsa, context={"request": request}).data)
+
+
+class RevisaoBolsaView(APIView):
+    """US102: o administrador cobra a análise (bolsa solicitada) ou pede a reanálise (bolsa
+    rejeitada, ou aberta sem inscritos nem bolsistas: a decisão é desfeita e a bolsa volta
+    para solicitada). Mensagem obrigatória; só a coordenação de área é avisada."""
+
+    permission_classes = [IsAuthenticated, IsAdministrador]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        bolsa = get_object_or_404(
+            Bolsa.objects.select_for_update().select_related(
+                "projeto", "coordenador_area__usuario"
+            ),
+            pk=pk,
+        )
+        motivo = motivo_bloqueio_revisao(bolsa)
+        if motivo:
+            raise ValidationError({"detail": motivo})
+        mensagem = str(request.data.get("mensagem") or "").strip()
+        if not mensagem:
+            raise ValidationError({"mensagem": ["Escreva a mensagem para a coordenação de área."]})
+
+        cobranca = bolsa.status == StatusBolsa.SOLICITADA
+        revisao = RevisaoBolsa(
+            bolsa=bolsa,
+            tipo=TipoRevisaoBolsa.COBRANCA if cobranca else TipoRevisaoBolsa.REANALISE,
+            mensagem=mensagem,
+            solicitada_por=request.user,
+        )
+        if not cobranca:
+            revisao.decisao_anterior_status = bolsa.status
+            revisao.decisao_anterior_por = (
+                bolsa.coordenador_area.usuario.nome if bolsa.coordenador_area else ""
+            )
+            revisao.decisao_anterior_em = bolsa.data_decisao
+            revisao.decisao_anterior_justificativa = bolsa.justificativa_decisao
+            bolsa.status = StatusBolsa.SOLICITADA
+            bolsa.coordenador_area = None
+            bolsa.data_decisao = None
+            bolsa.justificativa_decisao = ""
+            bolsa.save(
+                update_fields=[
+                    "status",
+                    "coordenador_area",
+                    "data_decisao",
+                    "justificativa_decisao",
+                ]
+            )
+        revisao.save()
+
+        descricao = f'bolsa do projeto "{bolsa.projeto.titulo}"'
+        registrar_log(
+            usuario=request.user,
+            acao=AcaoAuditoria.INTERVENCAO,
+            entidade=EntidadeAuditoria.BOLSA,
+            entidade_id=bolsa.pk,
+            descricao=(
+                f"{'Cobrou a análise' if cobranca else 'Pediu a reanálise'} da {descricao}. "
+                f"Mensagem: {mensagem}"
+            ),
+        )
+        Notificacao.para(coordenadores_da_area(bolsa.tipo)).aviso().titulo(
+            "Administrador cobra análise de solicitação"
+            if cobranca
+            else "Administrador pede reanálise de bolsa"
+        ).mensagem(f"{descricao[0].upper()}{descricao[1:]}: {mensagem}").destino(
+            Destino.AREA_SOLICITACOES
+        ).enviar()
         return Response(BolsaSerializer(bolsa, context={"request": request}).data)

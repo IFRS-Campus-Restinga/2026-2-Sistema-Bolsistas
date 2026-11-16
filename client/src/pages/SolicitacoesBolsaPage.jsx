@@ -35,9 +35,32 @@ function nomeDaBolsa(bolsa) {
   return `${bolsa.projeto_titulo} · ${bolsa.modalidade} ${bolsa.carga_horaria_semanal}h`
 }
 
+/** Revisão pedida pelo administrador (US102): mensagem e, na reanálise, a decisão anterior. */
+function AvisoDeRevisao({ revisao }) {
+  const anterior = revisao.decisao_anterior
+  return (
+    <Alert
+      tone="warning"
+      title={`${revisao.tipo === 'COBRANCA' ? 'Análise cobrada' : 'Reanálise pedida'} pelo administrador · ${revisao.por}, ${formatarDataHora(revisao.em)}`}
+    >
+      <span className="block">“{revisao.mensagem}”</span>
+      {anterior && (
+        <span className="mt-1.5 block text-xs">
+          Decisão anterior:{' '}
+          <strong>{anterior.status === 'REJEITADA' ? 'rejeitada' : 'aprovada'}</strong>
+          {anterior.por && ` por ${anterior.por}`}
+          {anterior.em && ` em ${formatarData(anterior.em)}`}
+          {anterior.justificativa && `. ${anterior.justificativa}`}
+        </span>
+      )}
+    </Alert>
+  )
+}
+
 function CartaoSolicitacao({ bolsa, onAprovar, onRejeitar }) {
   return (
-    <Card>
+    <Card className={bolsa.revisao ? 'border-amber-300!' : ''}>
+      {bolsa.revisao && <AvisoDeRevisao revisao={bolsa.revisao} />}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h3 className="text-[15px] font-semibold text-gray-900">{bolsa.projeto_titulo}</h3>
@@ -194,7 +217,10 @@ export default function SolicitacoesBolsaPage() {
     }
   }, [versao])
 
-  const pendentes = (dados?.bolsas ?? []).filter((bolsa) => bolsa.status === 'SOLICITADA')
+  // Revisões pedidas pelo administrador aparecem primeiro.
+  const pendentes = (dados?.bolsas ?? [])
+    .filter((bolsa) => bolsa.status === 'SOLICITADA')
+    .sort((a, b) => Number(Boolean(b.revisao)) - Number(Boolean(a.revisao)))
   const historico = dados?.historico ?? []
 
   function aprovar(bolsa) {

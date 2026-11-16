@@ -203,3 +203,92 @@ class IntervencoesDoAdministradorTests(APITestCase):
         self.assertEqual(inscricoes.status_code, 200)
         self.assertEqual(inscricoes.data[0]["projeto_titulo"], "Projeto X")
         self.assertEqual(inscricoes.data[0]["motivo_bloqueio_reversao"], "")
+
+
+class RevisaoDeBolsaTests(APITestCase):
+    """US102: o administrador cobra a análise ou pede a reanálise à coordenação de área."""
+
+    def setUp(self):
+        self.admin = Usuario.objects.create(
+            username="adm", email="adm@test.com", nome="Admin", role=Usuario.Role.ADMINISTRADOR
+        )
+        self.area = cria_coordenador_area("area", "area@test.com", TipoArea.PESQUISA)
+        coordenador = cria_coordenador_projeto("coord", "coord@test.com")
+        self.coordenador = coordenador
+        projeto = Projeto.objects.create(
+            titulo="Projeto R", coordenador_projeto=coordenador.perfil_coordenador_projeto
+        )
+        self.bolsa = Bolsa.objects.create(
+            projeto=projeto,
+            edital=cria_edital(),
+            tipo=TipoBolsa.PESQUISA,
+            modalidade="BICT",
+            carga_horaria_semanal=12,
+            valor_mensal=700,
+        )
+        self.url = reverse("bolsas:revisao", args=[self.bolsa.pk])
+        self.client.force_authenticate(self.admin)
+
+    def test_cobra_analise_de_bolsa_solicitada_e_so_a_area_e_avisada(self):
+        sem = self.client.post(self.url, {}, format="json")
+        com = self.client.post(self.url, {"mensagem": "Está parada há dias."}, format="json")
+        de_novo = self.client.post(self.url, {"mensagem": "De novo."}, format="json")
+
+        self.assertEqual(sem.status_code, 400)
+        self.assertEqual(com.status_code, 200, com.data)
+        self.assertEqual(com.data["status"], "SOLICITADA")
+        self.assertEqual(com.data["revisao"]["tipo"], "COBRANCA")
+        self.assertEqual(de_novo.status_code, 400)
+        avisados = set(Notificacao.objects.values_list("destinatario_id", flat=True))
+        self.assertEqual(avisados, {self.area.id})
+        self.assertTrue(
+            LogAuditoria.objects.filter(
+                acao=AcaoAuditoria.INTERVENCAO, entidade_id=str(self.bolsa.pk)
+            ).exists()
+        )
+
+    def test_reanalise_de_rejeitada_volta_para_solicitada_com_a_decisao_anterior(self):
+        self.client.force_authenticate(self.area)
+        self.client.post(
+            reverse("bolsas:rejeitar", args=[self.bolsa.pk]),
+            {"justificativa": "Fora do escopo."},
+            format="json",
+        )
+        self.client.force_authenticate(self.admin)
+
+        resposta = self.client.post(
+            self.url, {"mensagem": "Reveja, está no escopo."}, format="json"
+        )
+
+        self.assertEqual(resposta.status_code, 200, resposta.data)
+        self.assertEqual(resposta.data["status"], "SOLICITADA")
+        anterior = resposta.data["revisao"]["decisao_anterior"]
+        self.assertEqual(anterior["status"], "REJEITADA")
+        self.assertEqual(anterior["justificativa"], "Fora do escopo.")
+
+    def test_decisao_da_area_fecha_a_revisao(self):
+        self.client.post(self.url, {"mensagem": "Analise, por favor."}, format="json")
+        self.client.force_authenticate(self.area)
+
+        self.client.post(reverse("bolsas:aprovar", args=[self.bolsa.pk]))
+
+        self.assertIsNotNone(self.bolsa.revisoes.get().resolvida_em)
+        self.client.force_authenticate(self.admin)
+        detalhe = self.client.get(reverse("bolsas:lista-criacao")).data[0]
+        self.assertIsNone(detalhe["revisao"])
+
+    def test_reanalise_bloqueada_para_aberta_com_inscritos(self):
+        Bolsa.objects.filter(pk=self.bolsa.pk).update(status=StatusBolsa.ABERTA)
+        Inscricao.objects.create(
+            aluno=Usuario.objects.create(
+                username="al", email="al@test.com", nome="Al", role=Usuario.Role.ALUNO
+            ),
+            bolsa=self.bolsa,
+            status=StatusInscricao.PENDENTE,
+            data_envio=timezone.now(),
+        )
+
+        resposta = self.client.post(self.url, {"mensagem": "Reveja."}, format="json")
+
+        self.assertEqual(resposta.status_code, 400)
+        self.assertIn("inscritos", resposta.data["detail"])
