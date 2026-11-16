@@ -29,6 +29,7 @@ import {
   useComprovanteDesligamento,
 } from '../components'
 import { formatarData, formatarDataHora } from '../utils/dataHora'
+import { menorDeIdadeEm } from '../utils/idade'
 import { MODALIDADE_LABEL } from '../utils/bolsa'
 import { formatarMoeda } from '../utils/formatarMoeda'
 import { formatarMesCurto } from '../utils/mesReferencia'
@@ -43,14 +44,6 @@ function diasEntre(inicio, fim) {
 }
 
 // Idade a partir de datas "AAAA-MM-DD"; `hoje` vem do servidor.
-function menorDeIdadeEm(nascimento, hoje) {
-  if (!nascimento || !hoje) return false
-  const [anoN, mesN, diaN] = nascimento.split('-').map(Number)
-  const [anoH, mesH, diaH] = hoje.split('-').map(Number)
-  const idade = anoH - anoN - (mesH < mesN || (mesH === mesN && diaH < diaN) ? 1 : 0)
-  return idade < 18
-}
-
 function VigenciaBar({ inicio, fim, hoje }) {
   const total = diasEntre(inicio, fim)
   const passado = Math.max(0, diasEntre(inicio, hoje))

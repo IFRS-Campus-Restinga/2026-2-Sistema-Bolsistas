@@ -9,14 +9,14 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import Usuario
+from accounts.models import Aluno, Usuario
 from accounts.permissions import IsAdministrador, IsAluno, IsCoordenadorProjeto
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria
 from auditoria.services import registrar_log
 from notificacoes.services import Destino, Notificacao, administradores
 
 from .models import DadosBancarios
-from .serializers import DadosBancariosSerializer
+from .serializers import DadosBancariosSerializer, IdentificacaoSerializer
 
 
 def dados_bancarios_acessiveis(usuario):
@@ -157,3 +157,31 @@ class ComprovanteBancarioView(APIView):
             as_attachment=True,
             filename=Path(dados.comprovante.name).name,
         )
+
+
+class IdentificacaoView(APIView):
+    """Identificação do aluno logado (Meu cadastro), separada da conta bancária."""
+
+    permission_classes = [IsAuthenticated, IsAluno]
+
+    def _perfil(self, request):
+        perfil, _ = Aluno.objects.get_or_create(usuario=request.user)
+        return perfil
+
+    def get(self, request):
+        return Response(IdentificacaoSerializer(self._perfil(request)).data)
+
+    @transaction.atomic
+    def patch(self, request):
+        perfil = self._perfil(request)
+        serializer = IdentificacaoSerializer(perfil, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        registrar_log(
+            usuario=request.user,
+            acao=AcaoAuditoria.ATUALIZACAO,
+            entidade=EntidadeAuditoria.USUARIO,
+            entidade_id=request.user.pk,
+            descricao="Identificação atualizada pelo aluno.",
+        )
+        return Response(serializer.data)

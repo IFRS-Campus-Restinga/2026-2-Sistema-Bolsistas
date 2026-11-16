@@ -435,3 +435,70 @@ class ConsultaDadosBancariosTests(APITestCase):
         self.assertEqual(response.status_code, 403)
         self.dados.refresh_from_db()
         self.assertEqual(self.dados.banco, "Banco Teste")
+
+
+class IdentificacaoTests(APITestCase):
+    """Meu cadastro: identificação separada da conta bancária."""
+
+    def setUp(self):
+        pasta = TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        media = override_settings(MEDIA_ROOT=pasta.name)
+        media.enable()
+        self.addCleanup(media.disable)
+        self.usuario = Usuario.objects.create_user(
+            username="ident", email="ident@example.com", nome="Ident", role=Usuario.Role.ALUNO
+        )
+        self.aluno = Aluno.objects.create(usuario=self.usuario)
+        self.url = reverse("dados_bancarios:identificacao")
+        self.client.force_authenticate(self.usuario)
+
+    def test_aluno_preenche_a_identificacao(self):
+        vazio = self.client.get(self.url).data
+
+        resposta = self.client.patch(
+            self.url,
+            {
+                "matricula": "2026000009",
+                "cpf": "529.982.247-25",
+                "curso": "Informática",
+                "periodo": 3,
+                "data_nascimento": "2000-05-10",
+            },
+            format="json",
+        )
+
+        self.assertFalse(vazio["identificacao_completa"])
+        self.assertEqual(resposta.status_code, 200, resposta.data)
+        self.assertTrue(resposta.data["identificacao_completa"])
+        self.assertTrue(resposta.data["completos"])
+        self.aluno.refresh_from_db()
+        self.assertEqual(self.aluno.cpf, "52998224725")
+        self.assertEqual(self.aluno.periodo, 3)
+
+    def test_valida_cpf_e_responsavel_do_menor(self):
+        cpf = self.client.patch(self.url, {"cpf": "123"}, format="json")
+        menor = self.client.patch(
+            self.url, {"data_nascimento": "2015-01-01", "nome_responsavel_legal": ""}, format="json"
+        )
+
+        self.assertEqual(cpf.status_code, 400)
+        self.assertIn("cpf", cpf.data)
+        self.assertEqual(menor.status_code, 400)
+
+    def test_dados_bancarios_sem_identificacao_ficam_incompletos(self):
+        resposta = self.client.put(
+            reverse("dados_bancarios:meus"),
+            {
+                "banco": "Banco do Brasil",
+                "agencia": "1234",
+                "conta": "5678-9",
+                "comprovante": SimpleUploadedFile(
+                    "c.pdf", b"conteudo", content_type="application/pdf"
+                ),
+            },
+            format="multipart",
+        )
+
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        self.assertFalse(resposta.data["cadastro_completo"])

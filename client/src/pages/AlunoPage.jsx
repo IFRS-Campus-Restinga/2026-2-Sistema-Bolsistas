@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react'
-import { bolsistasFetch, dadosBancariosFetch } from '../api'
+import { useState } from 'react'
 import {
-  Badge,
   Layout,
+  IconUser,
   IconHome,
   IconBank,
   IconMail,
@@ -18,6 +17,7 @@ import InicioAlunoPage from './InicioAlunoPage'
 import MinhasInscricoesPage from './MinhasInscricoesPage'
 import MeusRecursosPage from './MeusRecursosPage'
 import DadosBancariosPage from './DadosBancariosPage'
+import IdentificacaoPage from './IdentificacaoPage'
 import ConvitesPage from './ConvitesPage'
 import MinhaBolsaPage from './MinhaBolsaPage'
 import MinhaFrequenciaPage from './MinhaFrequenciaPage'
@@ -45,42 +45,20 @@ const secoes = [
       { id: 'minha-frequencia', label: 'Minha frequência', icon: <IconCalendarCheck /> },
     ],
   },
+  {
+    // Identificação e conta separadas; as duas liberam a indicação como bolsista.
+    title: 'Meu cadastro',
+    items: [
+      { id: 'identificacao', label: 'Identificação', icon: <IconUser /> },
+      { id: 'dados-bancarios', label: 'Dados bancários', icon: <IconBank /> },
+    ],
+  },
 ]
-
-/**
- * Situação dos dados bancários do aluno. Recalcula a cada troca de tab, para o aviso
- * sumir logo depois que o aluno salva o cadastro.
- */
-function useDadosBancarios(active) {
-  const [situacao, setSituacao] = useState({ pendente: false, temBolsa: false })
-
-  useEffect(() => {
-    let ativo = true
-    Promise.all([
-      dadosBancariosFetch('/').then((res) => (res.ok ? res.json() : null)),
-      bolsistasFetch('/meus-vinculos/').then((res) => (res.ok ? res.json() : [])),
-    ])
-      .then(([dados, vinculos]) => {
-        if (!ativo || !dados) return
-        setSituacao({
-          pendente: !dados.cadastro_completo,
-          temBolsa: Array.isArray(vinculos) && vinculos.some((v) => v.status === 'ATIVO'),
-        })
-      })
-      .catch(() => {})
-    return () => {
-      ativo = false
-    }
-  }, [active])
-
-  return situacao
-}
 
 export default function AlunoPage({ me, initials, onVoltarHub }) {
   const [active, setActive] = useState('dashboard')
   // Inscrição escolhida em "Interpor recurso": Meus recursos já abre o formulário dela.
   const [recursoPara, setRecursoPara] = useState(null)
-  const banco = useDadosBancarios(active)
 
   return (
     <Layout
@@ -94,10 +72,15 @@ export default function AlunoPage({ me, initials, onVoltarHub }) {
       initials={initials}
       accountItems={[
         {
+          id: 'identificacao',
+          label: 'Identificação',
+          icon: <IconUser />,
+          onClick: () => setActive('identificacao'),
+        },
+        {
           id: 'dados-bancarios',
           label: 'Dados bancários',
           icon: <IconBank />,
-          hint: banco.pendente ? <Badge status="PENDENTE" label="Pendente" /> : undefined,
           onClick: () => setActive('dados-bancarios'),
         },
       ]}
@@ -121,7 +104,8 @@ export default function AlunoPage({ me, initials, onVoltarHub }) {
       {active === 'convites' && <ConvitesPage />}
       {active === 'minha-bolsa' && <MinhaBolsaPage onNav={setActive} />}
       {active === 'minha-frequencia' && <MinhaFrequenciaPage />}
-      {active === 'dados-bancarios' && <DadosBancariosPage />}
+      {active === 'identificacao' && <IdentificacaoPage />}
+      {active === 'dados-bancarios' && <DadosBancariosPage onNav={setActive} />}
     </Layout>
   )
 }

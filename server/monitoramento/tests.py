@@ -390,6 +390,12 @@ class ContadoresMenuTests(APITestCase):
         self.assertEqual(resposta.status_code, 200)
         return resposta.data
 
+    def test_aluno_sem_cadastro_ve_identificacao_e_dados_bancarios_pendentes(self):
+        contadores = self.contadores(self.aluno)
+
+        self.assertEqual(contadores["identificacao"], 1)
+        self.assertEqual(contadores["dados-bancarios"], 1)
+
     def test_aluno_ve_convites_aguardando_resposta(self):
         ConviteVinculoDireto.objects.create(
             bolsa=self.bolsa,
@@ -398,7 +404,7 @@ class ContadoresMenuTests(APITestCase):
             status=StatusConvite.PENDENTE,
         )
 
-        self.assertEqual(self.contadores(self.aluno), {"convites": 1})
+        self.assertEqual(self.contadores(self.aluno)["convites"], 1)
 
     def test_aluno_ve_convite_com_documentacao_devolvida(self):
         ConviteVinculoDireto.objects.create(
@@ -409,7 +415,7 @@ class ContadoresMenuTests(APITestCase):
             justificativa_rejeicao="Comprovante de matrícula vencido.",
         )
 
-        self.assertEqual(self.contadores(self.aluno), {"convites": 1})
+        self.assertEqual(self.contadores(self.aluno)["convites"], 1)
 
     def test_coordenador_de_projeto_ve_selecao_convites_e_finalizacao(self):
         pendente = Inscricao.objects.create(

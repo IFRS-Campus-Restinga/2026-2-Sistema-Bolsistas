@@ -8,7 +8,6 @@ import {
   FileField,
   FormField,
   PageHeader,
-  SectionTitle,
   TextInput,
   useVisualizador,
 } from '../components'
@@ -23,20 +22,18 @@ function mensagemErro(dados, mensagemPadrao) {
   return mensagens.join(' ') || mensagemPadrao
 }
 
-export default function DadosBancariosPage() {
-  const [form, setForm] = useState({
-    matricula: '',
-    curso: '',
-    periodo: '',
-    cpf: '',
-    banco: '',
-    agencia: '',
-    conta: '',
-  })
+const VAZIO = { banco: '', agencia: '', conta: '' }
+
+/**
+ * Meu cadastro: a conta bancária do aluno. A identificação (matrícula, CPF, curso) fica em
+ * Identificação; as duas juntas liberam a indicação como bolsista.
+ */
+export default function DadosBancariosPage({ onNav }) {
+  const [form, setForm] = useState(VAZIO)
   const [comprovante, setComprovante] = useState(null)
   const [comprovanteUrl, setComprovanteUrl] = useState(null)
-  const [cadastroCompleto, setCadastroCompleto] = useState(false)
   const [cadastroExistente, setCadastroExistente] = useState(false)
+  const [identificacaoCompleta, setIdentificacaoCompleta] = useState(true)
   const [carregando, setCarregando] = useState(true)
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
@@ -49,27 +46,26 @@ export default function DadosBancariosPage() {
 
     async function carregar() {
       try {
-        const response = await dadosBancariosFetch('/')
+        const [response, rIdentificacao] = await Promise.all([
+          dadosBancariosFetch('/'),
+          dadosBancariosFetch('/identificacao/'),
+        ])
         const dados = await response.json().catch(() => ({}))
+        const identificacao = await rIdentificacao.json().catch(() => null)
 
         if (!response.ok) {
           throw new Error(mensagemErro(dados, 'Não foi possível carregar os dados bancários.'))
         }
-
         if (!ativo) return
 
         setForm({
-          matricula: dados.matricula || '',
-          curso: dados.curso || '',
-          periodo: dados.periodo ?? '',
-          cpf: dados.cpf || '',
           banco: dados.banco || '',
           agencia: dados.agencia || '',
           conta: dados.conta || '',
         })
         setComprovanteUrl(dados.comprovante_url)
-        setCadastroCompleto(dados.cadastro_completo)
         setCadastroExistente(Boolean(dados.id))
+        setIdentificacaoCompleta(Boolean(identificacao?.identificacao_completa))
       } catch (error) {
         if (ativo) setErro(error.message)
       } finally {
@@ -78,7 +74,6 @@ export default function DadosBancariosPage() {
     }
 
     carregar()
-
     return () => {
       ativo = false
     }
@@ -86,11 +81,7 @@ export default function DadosBancariosPage() {
 
   function atualizarCampo(event) {
     const { name, value } = event.target
-
-    setForm((atual) => ({
-      ...atual,
-      [name]: value,
-    }))
+    setForm((atual) => ({ ...atual, [name]: value }))
     setErro('')
     setSucesso('')
   }
@@ -109,41 +100,22 @@ export default function DadosBancariosPage() {
 
     try {
       const body = new FormData()
-      body.append('matricula', form.matricula)
-      body.append('curso', form.curso)
-      body.append('periodo', form.periodo ?? '')
-      body.append('cpf', form.cpf)
       body.append('banco', form.banco)
       body.append('agencia', form.agencia)
       body.append('conta', form.conta)
+      if (comprovante) body.append('comprovante', comprovante)
 
-      if (comprovante) {
-        body.append('comprovante', comprovante)
-      }
-
-      const response = await dadosBancariosFetch('/', {
-        method: 'PUT',
-        body,
-      })
+      const response = await dadosBancariosFetch('/', { method: 'PUT', body })
       const dados = await response.json().catch(() => ({}))
 
       if (!response.ok) {
         throw new Error(mensagemErro(dados, 'Não foi possível salvar os dados bancários.'))
       }
 
-      setForm({
-        matricula: dados.matricula,
-        curso: dados.curso,
-        periodo: dados.periodo ?? '',
-        cpf: dados.cpf,
-        banco: dados.banco,
-        agencia: dados.agencia,
-        conta: dados.conta,
-      })
+      setForm({ banco: dados.banco, agencia: dados.agencia, conta: dados.conta })
       setComprovante(null)
       setRemovido(false)
       setComprovanteUrl(dados.comprovante_url)
-      setCadastroCompleto(dados.cadastro_completo)
       setCadastroExistente(true)
       setSucesso(`Dados bancários ${cadastroExistente ? 'atualizados' : 'salvos'} com sucesso.`)
     } catch (error) {
@@ -173,10 +145,22 @@ export default function DadosBancariosPage() {
       />
 
       <div className="max-w-xl">
-        {!cadastroCompleto && !carregando && (
+        {!carregando && !identificacaoCompleta && (
           <Alert tone="warning">
-            Complete o cadastro para poder ser indicado(a) como bolsista: matrícula, curso, CPF,
-            banco, agência, conta e comprovante.
+            Sua identificação está incompleta (matrícula, CPF ou curso).{' '}
+            <button
+              type="button"
+              onClick={() => onNav?.('identificacao')}
+              className="cursor-pointer border-0 bg-transparent p-0 font-medium text-inherit underline"
+            >
+              Completar identificação
+            </button>
+          </Alert>
+        )}
+        {!carregando && !cadastroExistente && (
+          <Alert tone="warning">
+            Cadastre a conta para poder ser indicado(a) como bolsista: banco, agência, conta e
+            comprovante.
           </Alert>
         )}
         {erro && <Alert tone="error">{erro}</Alert>}
@@ -187,60 +171,6 @@ export default function DadosBancariosPage() {
         ) : (
           <form onSubmit={salvar}>
             <Card>
-              <SectionTitle title="Identificação" />
-              <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
-                <FormField label="Matrícula">
-                  <TextInput
-                    name="matricula"
-                    value={form.matricula}
-                    placeholder="Ex.: 2026000001"
-                    onChange={atualizarCampo}
-                    disabled={salvando}
-                    maxLength={11}
-                    required
-                  />
-                </FormField>
-                <FormField label="CPF">
-                  <TextInput
-                    name="cpf"
-                    value={form.cpf}
-                    placeholder="Ex.: 000.000.000-00"
-                    onChange={atualizarCampo}
-                    disabled={salvando}
-                    maxLength={14}
-                    required
-                  />
-                </FormField>
-              </div>
-              <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-[1fr_8rem]">
-                <FormField label="Curso">
-                  <TextInput
-                    name="curso"
-                    value={form.curso}
-                    placeholder="Ex.: Engenharia de Software"
-                    onChange={atualizarCampo}
-                    disabled={salvando}
-                    maxLength={150}
-                    required
-                  />
-                </FormField>
-                <FormField label="Período">
-                  <TextInput
-                    name="periodo"
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={form.periodo}
-                    placeholder="Ex.: 4"
-                    onChange={atualizarCampo}
-                    disabled={salvando}
-                  />
-                </FormField>
-              </div>
-
-              <div className="mt-2 border-t border-gray-100 pt-4">
-                <SectionTitle title="Conta bancária" />
-              </div>
               <FormField label="Banco">
                 <TextInput
                   name="banco"
@@ -302,10 +232,6 @@ export default function DadosBancariosPage() {
             </Card>
           </form>
         )}
-        <p className="mt-3 text-xs text-gray-500">
-          Estes dados são obrigatórios antes que o coordenador de projeto possa indicar você como
-          bolsista, e a conta precisa ser de sua titularidade.
-        </p>
       </div>
       {visualizador}
     </>

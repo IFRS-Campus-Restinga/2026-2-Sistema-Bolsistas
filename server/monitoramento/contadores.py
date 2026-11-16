@@ -4,7 +4,7 @@ As chaves são os ids das tabs do frontend; cada contagem usa o mesmo filtro da 
 correspondente, para o número bater com o que a tela mostra.
 """
 
-from accounts.models import Usuario
+from accounts.models import Aluno, Usuario
 from bolsas.models import Bolsa, StatusBolsa, TipoBolsa
 from bolsistas.models import (
     CancelamentoVaga,
@@ -14,17 +14,24 @@ from bolsistas.models import (
     StatusSolicitacaoDesligamento,
     StatusVinculo,
 )
+from dados_bancarios.models import DadosBancarios
+from dados_bancarios.serializers import identificacao_completa
 from inscricoes.models import Inscricao, Recurso, StatusInscricao, StatusRecurso
 from vinculo_direto.models import ConviteVinculoDireto, StatusConvite
 
 
 def _aluno(usuario):
-    # Convites que esperam o aluno: responder ou enviar (ou reenviar) a documentação.
+    perfil = Aluno.objects.filter(usuario=usuario).first()
+    dados = DadosBancarios.objects.filter(aluno__usuario=usuario).first()
     return {
+        # Convites que esperam o aluno: responder ou enviar (ou reenviar) a documentação.
         "convites": ConviteVinculoDireto.objects.filter(
             aluno=usuario,
             status__in=[StatusConvite.PENDENTE, StatusConvite.EM_PREENCHIMENTO],
         ).count(),
+        # Meu cadastro: 1 enquanto a parte estiver incompleta (é exigida para ser indicado).
+        "identificacao": int(not (perfil and identificacao_completa(perfil))),
+        "dados-bancarios": int(not (dados and dados.banco and dados.comprovante)),
     }
 
 
