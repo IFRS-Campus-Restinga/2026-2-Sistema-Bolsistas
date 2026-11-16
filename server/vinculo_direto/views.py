@@ -86,7 +86,7 @@ class ConviteListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         return (
             _convites_do_coordenador(self.request.user)
-            .select_related("bolsa__projeto", "bolsa__edital", "aluno")
+            .select_related("bolsa__projeto", "bolsa__edital", "aluno", "coordenador_solicitante")
             .prefetch_related("documentos")
         )
 

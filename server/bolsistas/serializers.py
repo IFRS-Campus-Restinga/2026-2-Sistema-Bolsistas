@@ -409,6 +409,8 @@ class VinculoDoCoordenadorSerializer(serializers.ModelSerializer):
 
     aluno_nome = serializers.CharField(source="aluno.nome", read_only=True)
     aluno_email = serializers.EmailField(source="aluno.email", read_only=True)
+    aluno_curso = serializers.SerializerMethodField()
+    frequencias_recentes = serializers.SerializerMethodField()
     origem_display = serializers.CharField(source="get_origem_display", read_only=True)
     bolsa_id = serializers.IntegerField(source="bolsa.id", read_only=True)
     bolsa_status = serializers.CharField(source="bolsa.status", read_only=True)
@@ -434,6 +436,10 @@ class VinculoDoCoordenadorSerializer(serializers.ModelSerializer):
             "id",
             "aluno_nome",
             "aluno_email",
+            "aluno_curso",
+            "data_inicio",
+            "criado_em",
+            "frequencias_recentes",
             "origem",
             "origem_display",
             "status",
@@ -455,6 +461,15 @@ class VinculoDoCoordenadorSerializer(serializers.ModelSerializer):
             "motivo_bloqueio_solicitacao",
             "vaga_cancelada",
         ]
+
+    def get_aluno_curso(self, vinculo):
+        perfil = getattr(vinculo.aluno, "perfil_aluno", None)
+        return perfil.curso if perfil else ""
+
+    def get_frequencias_recentes(self, vinculo):
+        """Os últimos quatro meses lançados, do mais antigo ao mais recente."""
+        lancadas = sorted(vinculo.frequencias.all(), key=lambda f: f.mes_referencia)[-4:]
+        return [{"mes": f.mes_referencia, "registrada": f.registrada} for f in lancadas]
 
     def get_termo(self, vinculo):
         termo = termo_do_vinculo(vinculo)
@@ -598,6 +613,7 @@ class BolsaDoCoordenadorProjetoSerializer(serializers.ModelSerializer):
     # Vigência efetiva: a da bolsa (exceção) ou a do edital.
     data_inicio_vigencia = serializers.DateField(source="inicio_vigencia", read_only=True)
     data_fim_vigencia = serializers.DateField(source="fim_vigencia", read_only=True)
+    dias_ate_fim_vigencia = serializers.SerializerMethodField()
 
     class Meta:
         model = Bolsa
@@ -606,6 +622,7 @@ class BolsaDoCoordenadorProjetoSerializer(serializers.ModelSerializer):
             "status",
             "status_display",
             "tipo_display",
+            "modalidade",
             "modalidade_display",
             "carga_horaria_semanal",
             "projeto_titulo",
@@ -613,6 +630,7 @@ class BolsaDoCoordenadorProjetoSerializer(serializers.ModelSerializer):
             "edital_ano_codigo",
             "data_inicio_vigencia",
             "data_fim_vigencia",
+            "dias_ate_fim_vigencia",
             "prazo_relatorio",
             "prazo_relatorio_encerrado",
             "finalizada_em",
@@ -629,6 +647,11 @@ class BolsaDoCoordenadorProjetoSerializer(serializers.ModelSerializer):
     def get_bolsistas(self, bolsa):
         ativos = [v for v in bolsa.vinculos.all() if v.status == StatusVinculo.ATIVO]
         return VinculoDoCoordenadorSerializer(ativos, many=True, context=self.context).data
+
+    def get_dias_ate_fim_vigencia(self, bolsa):
+        """Dias até o fim da vigência, contados pelo servidor (negativo depois do fim)."""
+        fim = bolsa.fim_vigencia
+        return (fim - timezone.localdate()).days if fim else None
 
     def get_motivos_bloqueio(self, bolsa):
         return _motivos_em_cache(self, bolsa)

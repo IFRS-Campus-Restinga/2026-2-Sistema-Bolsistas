@@ -3,6 +3,7 @@ from datetime import date
 
 from rest_framework import serializers
 
+from .comprovantes import dados_do_comprovante_frequencia
 from .models import Frequencia, SolicitacaoFrequencia
 
 
@@ -29,39 +30,37 @@ def representar_mes(mes):
 
 
 class LancamentoFrequenciaSerializer(serializers.Serializer):
+    """Avaliação do mês: os três critérios decidem a frequência e o pagamento."""
+
     vinculo = serializers.IntegerField()
     mes_referencia = MesReferenciaField()
-    registrada = serializers.BooleanField()
+    criterio_atividades = serializers.BooleanField()
+    criterio_horas = serializers.BooleanField()
+    criterio_desempenho = serializers.BooleanField()
     observacoes = serializers.CharField(
         max_length=5000, required=False, allow_blank=True, default="", trim_whitespace=True
     )
+    declaracao_aceita = serializers.BooleanField()
 
     def validate(self, attrs):
         attrs["observacoes"] = attrs["observacoes"].strip()
+        attrs["registrada"] = all(
+            attrs[campo]
+            for campo in ("criterio_atividades", "criterio_horas", "criterio_desempenho")
+        )
         if not attrs["registrada"] and not attrs["observacoes"]:
             raise serializers.ValidationError(
-                {"observacoes": "Informe nas observações por que a frequência não foi registrada."}
+                {"observacoes": "Justifique os critérios não atendidos."}
             )
-        return attrs
-
-
-class DecisaoPagamentoSerializer(serializers.Serializer):
-    autorizar = serializers.BooleanField()
-    justificativa = serializers.CharField(
-        max_length=5000,
-        required=False,
-        allow_blank=True,
-        default="",
-        trim_whitespace=True,
-    )
-
-    def validate(self, attrs):
-        attrs["justificativa"] = attrs["justificativa"].strip()
-        if not attrs["autorizar"] and not attrs["justificativa"]:
+        if not attrs["declaracao_aceita"]:
             raise serializers.ValidationError(
-                {"justificativa": "Informe o motivo da negação do pagamento."}
+                {"declaracao_aceita": "Aceite a declaração de responsabilidade para confirmar."}
             )
         return attrs
+
+
+class MotivoReaberturaSerializer(serializers.Serializer):
+    motivo = serializers.CharField(max_length=5000, trim_whitespace=True)
 
 
 class CriacaoSolicitacaoFrequenciaSerializer(serializers.Serializer):
@@ -80,6 +79,9 @@ class FrequenciaSerializer(serializers.ModelSerializer):
         source="get_status_pagamento_display", read_only=True
     )
     lancada_por_nome = serializers.CharField(source="lancada_por.nome", read_only=True)
+    protocolo = serializers.CharField(read_only=True)
+    aguarda_area = serializers.BooleanField(read_only=True)
+    comprovante = serializers.SerializerMethodField()
 
     class Meta:
         model = Frequencia
@@ -99,10 +101,21 @@ class FrequenciaSerializer(serializers.ModelSerializer):
             "status_pagamento_display",
             "justificativa_pagamento",
             "pagamento_decidido_em",
+            "criterio_atividades",
+            "criterio_horas",
+            "criterio_desempenho",
+            "solicitada_pela_area",
+            "autorizacao_area_em",
+            "protocolo",
+            "aguarda_area",
+            "comprovante",
         ]
 
     def get_status_display(self, frequencia):
         return frequencia.status.label
+
+    def get_comprovante(self, frequencia):
+        return dados_do_comprovante_frequencia(frequencia)
 
 
 class SolicitacaoFrequenciaSerializer(serializers.ModelSerializer):

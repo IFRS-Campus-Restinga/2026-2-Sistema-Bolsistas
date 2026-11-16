@@ -771,6 +771,7 @@ class BolsistasDoCoordenadorView(generics.ListAPIView):
                 "termo_compromisso",
                 "cancelamento_vaga",
             )
+            .prefetch_related("frequencias")
             .order_by("bolsa__projeto__titulo", "aluno__nome")
         )
 
@@ -956,12 +957,15 @@ class BolsasDoCoordenadorProjetoView(generics.ListAPIView):
                 Prefetch(
                     "vinculos",
                     queryset=VinculoBolsista.objects.select_related(
-                        "aluno",
+                        "aluno__perfil_aluno",
                         "bolsa__edital",
                         "bolsa__projeto",
                         "relatorio_final",
+                        "termo_compromisso",
                         "cancelamento_vaga",
-                    ).order_by("aluno__nome"),
+                    )
+                    .prefetch_related("frequencias")
+                    .order_by("aluno__nome"),
                 )
             )
             .order_by(fim_vigencia_efetivo(), "id")

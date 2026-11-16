@@ -19,12 +19,29 @@ class StatusPagamento(models.TextChoices):
     NEGADO = "NEGADO", "Negado"
 
 
+# Critérios que o coordenador do projeto avalia no lançamento: todos "sim" = frequência
+# cumprida e pagamento autorizado; algum "não" = não cumprida e pagamento não autorizado.
+CRITERIOS_FREQUENCIA = [
+    ("criterio_atividades", "As atividades previstas para o mês foram cumpridas"),
+    ("criterio_horas", "O bolsista cumpriu a carga horária semanal da bolsa"),
+    ("criterio_desempenho", "O desempenho do bolsista no mês foi adequado"),
+]
+
+
+class FrequenciaVigenteManager(models.Manager):
+    """Esconde os lançamentos anulados (mês reaberto), que ficam só no histórico."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(anulada_em__isnull=True)
+
+
 class Frequencia(models.Model):
     """Frequência mensal de um bolsista, lançada pelo coordenador do projeto.
 
-    `registrada` diz se o bolsista cumpriu a frequência do mês; sem lançamento, o mês fica
-    "Não Informado". O pagamento é só um status interno: o processamento financeiro
-    continua fora do sistema.
+    O lançamento é a avaliação do mês por três critérios e já decide o pagamento, com um
+    comprovante. Fora do prazo, sem pedido da coordenação de área, o pagamento fica pendente
+    até a área autorizar o lançamento. O pagamento é só um status interno: o processamento
+    financeiro continua fora do sistema.
     """
 
     vinculo = models.ForeignKey(
@@ -32,6 +49,10 @@ class Frequencia(models.Model):
     )
     mes_referencia = models.DateField(help_text="Sempre o primeiro dia do mês de referência.")
     registrada = models.BooleanField()
+    # Nulos nos lançamentos anteriores ao checklist.
+    criterio_atividades = models.BooleanField(null=True, blank=True)
+    criterio_horas = models.BooleanField(null=True, blank=True)
+    criterio_desempenho = models.BooleanField(null=True, blank=True)
     observacoes = models.TextField(blank=True, default="")
     lancada_por = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="frequencias_lancadas"
@@ -40,6 +61,25 @@ class Frequencia(models.Model):
     atualizada_em = models.DateTimeField(auto_now=True)
     # Calculado no primeiro lançamento: mudar o prazo do edital depois não reescreve o passado.
     fora_do_prazo = models.BooleanField(default=False)
+    # Lançamento pedido (ou reaberto) pela área: vale sem nova autorização.
+    solicitada_pela_area = models.BooleanField(default=False)
+    autorizacao_area_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="lancamentos_autorizados",
+        null=True,
+        blank=True,
+    )
+    autorizacao_area_em = models.DateTimeField(null=True, blank=True)
+    anulada_em = models.DateTimeField(null=True, blank=True)
+    anulada_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="frequencias_anuladas",
+        null=True,
+        blank=True,
+    )
+    motivo_anulacao = models.TextField(blank=True, default="")
     status_pagamento = models.CharField(
         max_length=10,
         choices=StatusPagamento.choices,
@@ -55,13 +95,19 @@ class Frequencia(models.Model):
     )
     pagamento_decidido_em = models.DateTimeField(null=True, blank=True)
 
+    com_anuladas = models.Manager()
+    objects = FrequenciaVigenteManager()
+
     class Meta:
+        default_manager_name = "objects"
         ordering = ["-mes_referencia", "vinculo__aluno__nome"]
         verbose_name = "frequência"
         verbose_name_plural = "frequências"
         constraints = [
             models.UniqueConstraint(
-                fields=["vinculo", "mes_referencia"], name="uniq_frequencia_por_vinculo_e_mes"
+                fields=["vinculo", "mes_referencia"],
+                condition=Q(anulada_em__isnull=True),
+                name="uniq_frequencia_vigente_por_vinculo_e_mes",
             ),
             models.CheckConstraint(
                 condition=Q(mes_referencia__day=1),
@@ -94,6 +140,15 @@ class Frequencia(models.Model):
     @property
     def status(self):
         return StatusFrequencia.REGISTRADA if self.registrada else StatusFrequencia.NAO_REGISTRADA
+
+    @property
+    def protocolo(self):
+        """FRQ-AAAAMM-NNN: mês de referência e número do lançamento."""
+        return f"FRQ-{self.mes_referencia:%Y%m}-{self.pk:03d}"
+
+    @property
+    def aguarda_area(self):
+        return self.status_pagamento == StatusPagamento.PENDENTE
 
 
 class SolicitacaoFrequencia(models.Model):

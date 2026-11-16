@@ -666,7 +666,8 @@ class BolsistasDoCoordenadorTests(CenarioBolsista):
         self.client.force_authenticate(self.coordenador)
 
     def test_lista_bolsistas_dos_projetos_do_coordenador(self):
-        with self.assertNumQueries(1):
+        # Uma consulta dos vínculos e uma das frequências recentes.
+        with self.assertNumQueries(2):
             response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, 200)
@@ -677,6 +678,28 @@ class BolsistasDoCoordenadorTests(CenarioBolsista):
         self.assertEqual(ana["projeto_titulo"], "Projeto")
         self.assertFalse(ana["pode_solicitar_relatorio"])
         self.assertTrue(bia["pode_solicitar_relatorio"])
+
+    def test_traz_as_quatro_frequencias_mais_recentes(self):
+        from frequencias.models import Frequencia
+
+        hoje = timezone.localdate().replace(day=1)
+        meses = []
+        for _ in range(5):
+            hoje = (hoje - timedelta(days=1)).replace(day=1)
+            meses.append(hoje)
+        for indice, mes in enumerate(meses):
+            Frequencia.objects.create(
+                vinculo=self.vinculo_ana,
+                mes_referencia=mes,
+                registrada=indice != 0,
+                lancada_por=self.coordenador,
+            )
+
+        ana = next(item for item in self.client.get(self.url).data if item["aluno_nome"] == "ana")
+
+        recentes = ana["frequencias_recentes"]
+        self.assertEqual([item["mes"] for item in recentes], sorted(meses)[-4:])
+        self.assertFalse(recentes[-1]["registrada"])
 
     def test_coordenador_de_outro_projeto_nao_ve_os_bolsistas(self):
         outro = Usuario.objects.create_user(
@@ -874,6 +897,15 @@ class BolsasDoCoordenadorProjetoTests(CenarioBolsista):
         response = self.client.get(reverse("bolsistas:bolsas-do-coordenador-projeto"))
         self.assertEqual(response.status_code, 200, response.data)
         return response.data
+
+    def test_informa_os_dias_ate_o_fim_da_vigencia(self):
+        self.bolsa.data_fim_vigencia = timezone.localdate() + timedelta(days=12)
+        self.bolsa.save(update_fields=["data_fim_vigencia"])
+
+        [bolsa] = self.listar()
+
+        self.assertEqual(bolsa["dias_ate_fim_vigencia"], 12)
+        self.assertEqual(bolsa["modalidade"], "BICT")
 
     def test_lista_bolsistas_e_motivos_de_bloqueio(self):
         self.relatorio(self.vinculo_ana, SituacaoRelatorio.APROVADO)

@@ -1,59 +1,153 @@
 import { useEffect, useState } from 'react'
-import { bolsistasFetch } from '../api'
-import { AcoesCell, Alert, Badge, DataTable, PageHeader, useConfirm, useToast } from '../components'
+import { bolsasFetch, bolsistasFetch } from '../api'
+import {
+  Alert,
+  Avatar,
+  BolsaPicker,
+  Button,
+  Card,
+  Carregando,
+  EmptyState,
+  IconUsers,
+  PageHeader,
+  SectionTitle,
+  StatusPill,
+  Tag,
+  useConfirm,
+  useToast,
+} from '../components'
+import { formatarData } from '../utils/dataHora'
+import { formatarMesCurto } from '../utils/mesReferencia'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 import MotivoModal from './MotivoModal'
 import RevisarTermoDrawer from './RevisarTermoDrawer'
 
+const OCUPAM_VAGA = ['ATIVO', 'AGUARDANDO_TERMO']
+
+function iniciais(nome) {
+  const partes = (nome || '?').trim().split(/\s+/)
+  return (partes[0][0] + (partes.length > 1 ? partes.at(-1)[0] : '')).toUpperCase()
+}
+
+function SituacaoDoTermo({ vinculo }) {
+  const termo = vinculo.termo
+  if (termo?.assinado) return <span className="font-medium text-brand">Assinado</span>
+  if (termo?.aluno_assinou) return <span className="font-medium text-blue-600">A revisar</span>
+  if (vinculo.status === 'AGUARDANDO_TERMO') {
+    return <span className="font-medium text-amber-600">Pendente</span>
+  }
+  return <span className="text-gray-400">—</span>
+}
+
+function FrequenciaRecente({ meses }) {
+  if (meses.length === 0) return <span className="text-gray-400">—</span>
+  return (
+    <div className="flex gap-1">
+      {meses.map((mes) => (
+        <span
+          key={mes.mes}
+          title={`${formatarMesCurto(mes.mes)}: ${mes.registrada ? 'cumprida' : 'não cumprida'}`}
+          className={`size-4 rounded ${mes.registrada ? 'bg-emerald-500' : 'bg-red-500'}`}
+        />
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Meus bolsistas do coordenador de projeto, como no protótipo: escolhe a bolsa em cards e
+ * vê os bolsistas dela com o termo, a frequência recente e as ações.
+ */
 export default function MeusBolsistasPage() {
   const confirmar = useConfirm()
   const toast = useToast()
+  const [bolsas, setBolsas] = useState(null)
   const [vinculos, setVinculos] = useState([])
-  const [carregando, setCarregando] = useState(true)
-  const [erro, setErro] = useState('')
   const [pedidos, setPedidos] = useState([])
+  const [erro, setErro] = useState('')
+  const [versao, setVersao] = useState(0)
+  const [bolsaId, setBolsaId] = useState(null)
   const [desligando, setDesligando] = useState(null)
   const [cancelando, setCancelando] = useState(null)
   const [rejeitando, setRejeitando] = useState(null)
   const [revisandoTermo, setRevisandoTermo] = useState(null)
-  const [versao, setVersao] = useState(0)
 
   useEffect(() => {
     let ativo = true
-
     async function carregar() {
       try {
-        const [responseVinculos, responsePedidos] = await Promise.all([
+        const respostas = await Promise.all([
+          bolsasFetch('/'),
           bolsistasFetch('/vinculos/'),
           bolsistasFetch('/desligamentos/pendentes/'),
         ])
-        const [dadosVinculos, dadosPedidos] = await Promise.all([
-          responseVinculos.json().catch(() => null),
-          responsePedidos.json().catch(() => null),
-        ])
-        if (!responseVinculos.ok || !Array.isArray(dadosVinculos)) {
-          throw new Error(mensagemDeErro(dadosVinculos, 'Não foi possível carregar os bolsistas.'))
+        const [dBolsas, dVinculos, dPedidos] = await Promise.all(
+          respostas.map((r) => r.json().catch(() => null))
+        )
+        if (!respostas[1].ok || !Array.isArray(dVinculos)) {
+          throw new Error(mensagemDeErro(dVinculos, 'Não foi possível carregar os bolsistas.'))
         }
-        if (!responsePedidos.ok || !Array.isArray(dadosPedidos)) {
-          throw new Error(mensagemDeErro(dadosPedidos, 'Não foi possível carregar os pedidos.'))
-        }
-        if (ativo) {
-          setVinculos(dadosVinculos)
-          setPedidos(dadosPedidos)
-          setErro('')
-        }
-      } catch (error) {
-        if (ativo) setErro(error.message)
-      } finally {
-        if (ativo) setCarregando(false)
+        if (!ativo) return
+        setVinculos(dVinculos)
+        setPedidos(Array.isArray(dPedidos) ? dPedidos : [])
+        setBolsas(Array.isArray(dBolsas) ? dBolsas : [])
+        setErro('')
+      } catch (e) {
+        if (ativo) setErro(e.message)
       }
     }
-
     carregar()
     return () => {
       ativo = false
     }
   }, [versao])
+
+  const recarregar = () => setVersao((n) => n + 1)
+  const comBolsistas = (bolsas ?? []).filter((bolsa) =>
+    vinculos.some((vinculo) => vinculo.bolsa_id === bolsa.id)
+  )
+  const escolhida = comBolsistas.some((bolsa) => bolsa.id === bolsaId)
+    ? bolsaId
+    : (comBolsistas[0]?.id ?? null)
+  const lista = vinculos.filter((vinculo) => vinculo.bolsa_id === escolhida)
+
+  async function enviarMotivo(caminho, motivo, mensagem) {
+    const response = await bolsistasFetch(caminho, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ motivo }),
+    })
+    const dados = await response.json().catch(() => null)
+    if (!response.ok) throw new Error(mensagemDeErro(dados, mensagem))
+    recarregar()
+  }
+
+  async function decidirPedido(pedido, aprovar, justificativa = '') {
+    const response = await bolsistasFetch(`/desligamentos/${pedido.id}/decisao/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ aprovar, justificativa }),
+    })
+    const dados = await response.json().catch(() => null)
+    if (!response.ok) throw new Error(mensagemDeErro(dados, 'Não foi possível decidir o pedido.'))
+    toast({
+      message: aprovar
+        ? 'Pedido aprovado e vínculo desligado.'
+        : 'Pedido de desligamento recusado.',
+      tone: 'success',
+    })
+    recarregar()
+  }
+
+  function aprovarPedido(pedido) {
+    confirmar({
+      title: 'Aprovar desligamento',
+      message: `${pedido.aluno_nome} será desligado(a) e a vaga volta a ficar aberta.`,
+      confirmLabel: 'Aprovar desligamento',
+      tone: 'danger',
+      onConfirm: () => decidirPedido(pedido, true),
+    })
+  }
 
   async function lembrarAluno(vinculo) {
     const response = await bolsistasFetch(`/vinculos/${vinculo.id}/termo/lembrete/`, {
@@ -68,164 +162,77 @@ export default function MeusBolsistasPage() {
       return
     }
     toast({ message: `${vinculo.aluno_nome} foi lembrado(a) do termo.`, tone: 'success' })
-    setVersao((atual) => atual + 1)
+    recarregar()
   }
-
-  function acoesDoVinculo(vinculo) {
-    const acoes = []
-    const termo = vinculo.termo
-    if (termo?.aluno_assinou && !termo.assinado) {
-      acoes.push({
-        label: 'Revisar termo',
-        variant: 'accent',
-        onClick: () => setRevisandoTermo(vinculo),
-      })
-    }
-    if (vinculo.pode_lembrar_termo) {
-      acoes.push({
-        label: 'Lembrar aluno do termo',
-        variant: 'outline',
-        onClick: () => lembrarAluno(vinculo),
-      })
-    }
-    if (termo?.assinado) {
-      acoes.push({
-        label: 'Baixar termo assinado',
-        variant: 'outline',
-        onClick: () => window.open(termo.arquivo_assinado_url, '_blank', 'noopener'),
-      })
-    }
-
-    if (vinculo.status !== 'DESLIGADO') {
-      acoes.push({
-        label: 'Desligar bolsista',
-        variant: 'danger',
-        onClick: () => setDesligando(vinculo),
-      })
-    } else if (!vinculo.vaga_cancelada) {
-      acoes.push({
-        label: 'Cancelar vaga',
-        variant: 'danger',
-        onClick: () => setCancelando(vinculo),
-      })
-    }
-    return acoes
-  }
-
-  async function enviarMotivo(caminho, motivo, mensagem) {
-    const response = await bolsistasFetch(caminho, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ motivo }),
-    })
-    const dados = await response.json().catch(() => null)
-    if (!response.ok) throw new Error(mensagemDeErro(dados, mensagem))
-    setVersao((atual) => atual + 1)
-  }
-
-  function aprovarPedido(pedido) {
-    confirmar({
-      title: 'Aprovar pedido de desligamento?',
-      message: `${pedido.aluno_nome} será desligado(a) imediatamente e a bolsa voltará para Em Seleção.`,
-      confirmLabel: 'Aprovar desligamento',
-      tone: 'danger',
-      onConfirm: async () => {
-        const response = await bolsistasFetch(`/desligamentos/${pedido.id}/decisao/`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ aprovar: true }),
-        })
-        const dados = await response.json().catch(() => null)
-        if (!response.ok) {
-          throw new Error(mensagemDeErro(dados, 'Não foi possível aprovar o pedido.'))
-        }
-        toast({ message: 'Pedido aprovado e vínculo desligado.', tone: 'success' })
-        setVersao((atual) => atual + 1)
-      },
-    })
-  }
-
-  async function rejeitarPedido(justificativa) {
-    const response = await bolsistasFetch(`/desligamentos/${rejeitando.id}/decisao/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ aprovar: false, justificativa }),
-    })
-    const dados = await response.json().catch(() => null)
-    if (!response.ok) {
-      throw new Error(mensagemDeErro(dados, 'Não foi possível rejeitar o pedido.'))
-    }
-    setRejeitando(null)
-    toast({ message: 'Pedido de desligamento rejeitado.', tone: 'success' })
-    setVersao((atual) => atual + 1)
-  }
-
-  const termosAguardandoCoordenador = vinculos.filter(
-    (vinculo) => vinculo.termo?.aluno_assinou && !vinculo.termo.assinado
-  )
-  const linhas = vinculos.map((vinculo) => [
-    <div key="aluno" className="text-left">
-      <p className="font-medium text-gray-900">{vinculo.aluno_nome}</p>
-      <p className="text-xs text-gray-400">{vinculo.aluno_email}</p>
-    </div>,
-    vinculo.projeto_titulo,
-    `${vinculo.edital_ano_codigo} · ${vinculo.bolsa_tipo_display}`,
-    vinculo.origem_display,
-    <div key="vinculo" className="flex flex-col items-start gap-1">
-      <Badge status={vinculo.status} />
-      {vinculo.vaga_cancelada && <Badge status="CANCELADA" label="Vaga cancelada" />}
-    </div>,
-    <AcoesCell key="acoes" acoes={acoesDoVinculo(vinculo)} />,
-  ])
-
-  const linhasPedidos = pedidos.map((pedido) => [
-    pedido.aluno_nome,
-    pedido.projeto_titulo,
-    pedido.motivo,
-    <Badge key="status" status={pedido.status} />,
-    <AcoesCell
-      key="acoes"
-      acoes={[
-        { label: 'Aprovar', variant: 'accent', onClick: () => aprovarPedido(pedido) },
-        { label: 'Rejeitar', variant: 'danger', onClick: () => setRejeitando(pedido) },
-      ]}
-    />,
-  ])
 
   return (
     <>
-      <PageHeader title="Meus Bolsistas" />
-
+      <PageHeader
+        title="Meus bolsistas"
+        description="Escolha uma bolsa para ver e gerenciar os bolsistas vinculados a ela."
+      />
       {erro && <Alert tone="error">{erro}</Alert>}
 
-      {termosAguardandoCoordenador.map((vinculo) => (
-        <Alert key={`termo-${vinculo.id}`} tone="warning">
-          {vinculo.aluno_nome} enviou o termo de compromisso assinado do projeto “
-          {vinculo.projeto_titulo}”. Revise o termo e envie a versão final para efetivar o vínculo.
+      {pedidos.map((pedido) => (
+        <Alert key={pedido.id} tone="warning" title={`${pedido.aluno_nome} pediu desligamento`}>
+          <span className="block">“{pedido.motivo}”</span>
+          <span className="mt-2 flex gap-2">
+            <Button size="sm" onClick={() => setRejeitando(pedido)}>
+              Recusar
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => aprovarPedido(pedido)}>
+              Aprovar desligamento
+            </Button>
+          </span>
         </Alert>
       ))}
 
-      {pedidos.length > 0 && (
-        <section className="mb-7">
-          <h2 className="mb-3 text-base font-bold text-gray-900">Pedidos de desligamento</h2>
-          <DataTable
-            columns={['Aluno', 'Projeto', 'Motivo', 'Status', 'Ações']}
-            rows={linhasPedidos}
-            porPagina={null}
+      {!bolsas && !erro ? (
+        <Carregando texto="Carregando bolsistas..." />
+      ) : comBolsistas.length === 0 ? (
+        <EmptyState
+          icon={<IconUsers />}
+          title="Nenhum bolsista ainda"
+          description="Os bolsistas aparecem aqui depois de indicados na seleção ou aprovados por convite."
+        />
+      ) : (
+        <>
+          <BolsaPicker
+            bolsas={comBolsistas}
+            value={escolhida}
+            onChange={setBolsaId}
+            meta={(bolsa) => (
+              <span className="text-xs text-gray-500">
+                {
+                  vinculos.filter(
+                    (vinculo) =>
+                      vinculo.bolsa_id === bolsa.id && OCUPAM_VAGA.includes(vinculo.status)
+                  ).length
+                }{' '}
+                de {bolsa.quantidade_vagas} vagas ocupadas
+              </span>
+            )}
           />
-        </section>
+          <div className="mt-6">
+            <SectionTitle
+              title="Bolsistas desta bolsa"
+              description="O relatório final de cada bolsista é solicitado e avaliado em Finalização."
+            />
+            <div className="flex flex-col gap-2">
+              {lista.map((vinculo) => (
+                <CartaoBolsista
+                  key={vinculo.id}
+                  vinculo={vinculo}
+                  onRevisarTermo={() => setRevisandoTermo(vinculo)}
+                  onLembrar={() => lembrarAluno(vinculo)}
+                  onDesligar={() => setDesligando(vinculo)}
+                  onCancelarVaga={() => setCancelando(vinculo)}
+                />
+              ))}
+            </div>
+          </div>
+        </>
       )}
-
-      <p className="mb-4 text-sm text-gray-500">
-        O relatório final de cada bolsista é solicitado e avaliado na aba Finalização.
-      </p>
-
-      <DataTable
-        columns={['Bolsista', 'Projeto', 'Edital e tipo', 'Ingresso', 'Vínculo', 'Ações']}
-        rows={linhas}
-        loading={carregando}
-        emptyMessage="Seus projetos ainda não têm bolsistas."
-      />
 
       {revisandoTermo && (
         <RevisarTermoDrawer
@@ -233,16 +240,16 @@ export default function MeusBolsistasPage() {
           onFechar={() => setRevisandoTermo(null)}
           onConcluido={() => {
             setRevisandoTermo(null)
-            setVersao((atual) => atual + 1)
+            recarregar()
           }}
         />
       )}
-
       {desligando && (
         <MotivoModal
           title="Desligar bolsista"
-          description={`${desligando.aluno_nome} será desligado(a) imediatamente e a bolsa voltará para Em Seleção.`}
-          confirmLabel="Confirmar desligamento"
+          description="A vaga volta a ficar aberta e a coordenação de área é notificada."
+          label="Justificativa"
+          confirmLabel="Desligar"
           onClose={() => setDesligando(null)}
           onConfirm={async (motivo) => {
             await enviarMotivo(
@@ -255,13 +262,12 @@ export default function MeusBolsistasPage() {
           }}
         />
       )}
-
       {cancelando && (
         <MotivoModal
           title="Cancelar vaga"
-          description="Use esta opção quando não houver mais tempo para substituir o bolsista. Os demais vínculos permanecem ativos."
+          description="A vaga deixa de existir. A coordenação de área é notificada."
           label="Justificativa"
-          confirmLabel="Confirmar cancelamento"
+          confirmLabel="Cancelar vaga"
           onClose={() => setCancelando(null)}
           onConfirm={async (motivo) => {
             await enviarMotivo(
@@ -274,17 +280,85 @@ export default function MeusBolsistasPage() {
           }}
         />
       )}
-
       {rejeitando && (
         <MotivoModal
-          title="Rejeitar pedido de desligamento"
+          title="Recusar pedido de desligamento"
           description={`Informe para ${rejeitando.aluno_nome} por que o pedido não será aprovado.`}
           label="Justificativa"
-          confirmLabel="Confirmar rejeição"
+          confirmLabel="Recusar pedido"
           onClose={() => setRejeitando(null)}
-          onConfirm={rejeitarPedido}
+          onConfirm={async (justificativa) => {
+            await decidirPedido(rejeitando, false, justificativa)
+            setRejeitando(null)
+          }}
         />
       )}
     </>
+  )
+}
+
+function CartaoBolsista({ vinculo, onRevisarTermo, onLembrar, onDesligar, onCancelarVaga }) {
+  const desde = vinculo.data_inicio || vinculo.criado_em?.slice(0, 10)
+  const termo = vinculo.termo
+  return (
+    <Card className="p-4!">
+      <div className="flex flex-wrap items-center gap-4">
+        <Avatar initials={iniciais(vinculo.aluno_nome)} size={36} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[13px] font-semibold text-gray-900">{vinculo.aluno_nome}</span>
+            <StatusPill status={vinculo.status} size="sm" />
+            {vinculo.origem === 'VINCULO_DIRETO' && <Tag>Vínculo direto</Tag>}
+            {vinculo.vaga_cancelada && (
+              <StatusPill status="CANCELADA" label="Vaga cancelada" size="sm" />
+            )}
+          </div>
+          <div className="text-xs text-gray-500">
+            {[vinculo.aluno_curso, desde && `desde ${formatarData(desde)}`]
+              .filter(Boolean)
+              .join(' · ')}
+          </div>
+        </div>
+        <div className="text-xs">
+          <div className="mb-1 text-gray-500">Termo</div>
+          <SituacaoDoTermo vinculo={vinculo} />
+        </div>
+        <div className="text-xs">
+          <div className="mb-1 text-gray-500">Frequência recente</div>
+          <FrequenciaRecente meses={vinculo.frequencias_recentes} />
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {termo?.aluno_assinou && !termo.assinado && (
+            <Button size="sm" variant="primary" onClick={onRevisarTermo}>
+              Revisar termo
+            </Button>
+          )}
+          {vinculo.pode_lembrar_termo && (
+            <Button size="sm" variant="ghost" onClick={onLembrar}>
+              Lembrar aluno
+            </Button>
+          )}
+          {termo?.assinado && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => window.open(termo.arquivo_assinado_url, '_blank', 'noopener')}
+            >
+              Ver termo
+            </Button>
+          )}
+          {vinculo.status === 'DESLIGADO' && !vinculo.vaga_cancelada && (
+            <Button size="sm" variant="ghost" onClick={onCancelarVaga}>
+              Cancelar vaga
+            </Button>
+          )}
+          {vinculo.status !== 'DESLIGADO' && (
+            <Button size="sm" variant="danger" onClick={onDesligar}>
+              Desligar
+            </Button>
+          )}
+        </div>
+      </div>
+    </Card>
   )
 }

@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
 import { vinculoDiretoFetch } from '../api'
 import {
-  AcoesCell,
   Alert,
+  BolsaCard,
+  Button,
+  Carregando,
   DataTable,
+  EmptyState,
+  IconSend,
   PageHeader,
   StatusPill,
   useConfirm,
@@ -15,24 +19,29 @@ import RevisarConviteDrawer from './RevisarConviteDrawer'
 // Antes do aceite (ou depois da recusa do aluno) o convite não tem documentos para revisar.
 const SEM_DOCUMENTOS = ['PENDENTE', 'RECUSADO']
 
+const ROTULO_DO_CONVITE = {
+  PENDENTE: 'Aguardando resposta',
+  EM_PREENCHIMENTO: 'Em preenchimento',
+  ENVIADO: 'Documentação enviada',
+}
+
+/**
+ * Convites do coordenador de projeto, como no protótipo: bolsas elegíveis em cards com
+ * "Convidar aluno" e a tabela dos convites enviados, que abre a revisão da documentação.
+ */
 export default function MeusConvitesPage() {
   const confirmar = useConfirm()
   const toast = useToast()
-
-  const [bolsas, setBolsas] = useState([])
+  const [bolsas, setBolsas] = useState(null)
   const [convites, setConvites] = useState([])
-  const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
-  const [tentativa, setTentativa] = useState(0)
-
+  const [versao, setVersao] = useState(0)
   const [bolsaConvidar, setBolsaConvidar] = useState(null)
   const [conviteRevisar, setConviteRevisar] = useState(null)
 
   useEffect(() => {
     let ativo = true
     async function carregar() {
-      setCarregando(true)
-      setErro('')
       try {
         const [resBolsas, resConvites] = await Promise.all([
           vinculoDiretoFetch('/bolsas-elegiveis/'),
@@ -41,29 +50,29 @@ export default function MeusConvitesPage() {
         if (!resBolsas.ok || !resConvites.ok) {
           throw new Error('Não foi possível carregar os convites de vínculo direto.')
         }
-        const dadosBolsas = await resBolsas.json()
-        const dadosConvites = await resConvites.json()
+        const [dadosBolsas, dadosConvites] = await Promise.all([
+          resBolsas.json(),
+          resConvites.json(),
+        ])
         if (ativo) {
           setBolsas(Array.isArray(dadosBolsas) ? dadosBolsas : [])
           setConvites(Array.isArray(dadosConvites) ? dadosConvites : [])
+          setErro('')
         }
       } catch (e) {
         if (ativo) setErro(e.message)
-      } finally {
-        if (ativo) setCarregando(false)
       }
     }
     carregar()
     return () => {
       ativo = false
     }
-  }, [tentativa])
+  }, [versao])
 
-  function aoCriarConvite(convite) {
-    setBolsas((atuais) => atuais.filter((bolsa) => bolsa.id !== convite.bolsa))
-    setConvites((atuais) => [convite, ...atuais])
+  function aoCriarConvite() {
     setBolsaConvidar(null)
     toast({ message: 'Convite enviado ao aluno.', tone: 'success' })
+    setVersao((n) => n + 1)
   }
 
   function substituirConvite(convite) {
@@ -77,92 +86,112 @@ export default function MeusConvitesPage() {
       message: convite.status === 'APROVADO' ? 'Vínculo direto aprovado.' : 'Decisão registrada.',
       tone: 'success',
     })
+    setVersao((n) => n + 1)
   }
 
   function cancelarConvite(convite) {
     confirmar({
       title: 'Cancelar convite',
-      message: 'O convite será removido e a vaga volta a ficar disponível. Deseja continuar?',
-      confirmLabel: 'Cancelar Convite',
+      message: 'O convite será removido e a vaga volta a ficar disponível.',
+      confirmLabel: 'Cancelar convite',
       tone: 'danger',
       onConfirm: async () => {
         const res = await vinculoDiretoFetch(`/convites/${convite.id}/cancelar/`, {
           method: 'POST',
         })
-        if (res.ok || res.status === 204) {
-          setConvites((atuais) => atuais.filter((item) => item.id !== convite.id))
-          setTentativa((n) => n + 1)
-          toast({ message: 'Convite cancelado.', tone: 'success' })
-        } else {
+        if (!res.ok) {
           const corpo = await res.json().catch(() => null)
-          toast({ message: corpo?.detail || 'Erro ao cancelar convite.', tone: 'error' })
+          throw new Error(corpo?.detail || 'Não foi possível cancelar o convite.')
         }
+        toast({ message: 'Convite cancelado.', tone: 'success' })
+        setVersao((n) => n + 1)
       },
     })
   }
 
-  const linhasBolsas = bolsas.map((bolsa) => [
-    bolsa.projeto_titulo,
-    bolsa.edital_nome,
-    bolsa.tipo_display,
-    bolsa.quantidade_vagas,
-    <AcoesCell
-      key="acoes"
-      acoes={[
-        { label: 'Convidar Bolsista', variant: 'accent', onClick: () => setBolsaConvidar(bolsa) },
-      ]}
-    />,
-  ])
-
-  const linhasConvites = convites.map((convite) => [
-    convite.aluno_nome,
-    convite.projeto_titulo,
-    convite.edital_nome,
-    <span key="status" className="flex items-center gap-2">
-      <StatusPill
-        status={convite.status}
-        label={convite.status === 'ENVIADO' ? 'Documentação enviada' : undefined}
-      />
-      {convite.status === 'ENVIADO' && <span className="text-xs text-gray-500">Revisar →</span>}
+  const linhas = convites.map((convite) => [
+    <span key="aluno" className="font-medium text-gray-900">
+      {convite.aluno_nome}
+    </span>,
+    <span key="bolsa">
+      {convite.bolsa_resumo.modalidade} · {convite.bolsa_resumo.carga_horaria_semanal}h
+      <span className="block text-xs text-gray-500">{convite.projeto_titulo}</span>
     </span>,
     new Date(convite.data_envio_convite).toLocaleDateString('pt-BR'),
-    <AcoesCell
-      key="acoes"
-      acoes={[
-        ...(convite.status === 'PENDENTE'
-          ? [{ label: 'Cancelar', variant: 'danger', onClick: () => cancelarConvite(convite) }]
-          : []),
-      ]}
-    />,
+    <span key="situacao" className="flex flex-wrap items-center gap-2">
+      <StatusPill status={convite.status} label={ROTULO_DO_CONVITE[convite.status]} />
+      {convite.status === 'ENVIADO' && <span className="text-xs text-gray-500">Revisar →</span>}
+      {convite.status === 'PENDENTE' && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={(evento) => {
+            evento.stopPropagation()
+            cancelarConvite(convite)
+          }}
+        >
+          Cancelar
+        </Button>
+      )}
+    </span>,
   ])
 
   return (
     <>
-      <PageHeader title="Meus Convites" />
+      <PageHeader
+        title="Convites"
+        description="Convide um aluno diretamente para uma bolsa (vínculo direto) e revise a documentação enviada."
+      />
       {erro && <Alert tone="error">{erro}</Alert>}
 
-      <PageHeader title="Bolsas elegíveis para convite" />
-      <p className="-mt-2 mb-4 text-base text-gray-500">
-        Bolsas cujo período de recursos da homologação já encerrou e que ainda têm vaga livre.
-      </p>
-      <DataTable
-        columns={['Projeto', 'Edital', 'Tipo', 'Vagas', 'Ações']}
-        rows={linhasBolsas}
-        loading={carregando}
-        emptyMessage="Nenhuma bolsa elegível para vínculo direto no momento."
-      />
+      <section className="mb-8">
+        <h2 className="mb-1 text-[13px] font-semibold text-gray-900">Bolsas elegíveis</h2>
+        <p className="mb-3 text-xs text-gray-500">
+          Bolsas com o período de recursos da homologação encerrado e com vaga livre.
+        </p>
+        {!bolsas && !erro ? (
+          <Carregando texto="Carregando bolsas..." />
+        ) : bolsas?.length === 0 ? (
+          <EmptyState compact title="Nenhuma bolsa elegível" />
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {(bolsas ?? []).map((bolsa) => (
+              <BolsaCard
+                key={bolsa.id}
+                bolsa={bolsa}
+                showProjeto
+                footer={
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="w-full justify-center"
+                    onClick={() => setBolsaConvidar(bolsa)}
+                  >
+                    <IconSend size={14} /> Convidar aluno
+                  </Button>
+                }
+              />
+            ))}
+          </div>
+        )}
+      </section>
 
-      <PageHeader title="Convites enviados" />
-      <DataTable
-        columns={['Aluno', 'Projeto', 'Edital', 'Status', 'Enviado em', 'Ações']}
-        rows={linhasConvites}
-        loading={carregando}
-        emptyMessage="Nenhum convite enviado ainda."
-        onRowClick={(indice) => {
-          const convite = convites[indice]
-          if (!SEM_DOCUMENTOS.includes(convite.status)) setConviteRevisar(convite.id)
-        }}
-      />
+      <section>
+        <h2 className="mb-1 text-[13px] font-semibold text-gray-900">Convites enviados</h2>
+        <p className="mb-3 text-xs text-gray-500">
+          Clique em um convite com documentação enviada para revisar.
+        </p>
+        <DataTable
+          columns={['Aluno', 'Bolsa', 'Enviado em', 'Situação']}
+          rows={linhas}
+          loading={!bolsas && !erro}
+          emptyMessage="Nenhum convite enviado."
+          onRowClick={(indice) => {
+            const convite = convites[indice]
+            if (!SEM_DOCUMENTOS.includes(convite.status)) setConviteRevisar(convite.id)
+          }}
+        />
+      </section>
 
       {bolsaConvidar && (
         <ConvidarBolsistaModal
@@ -171,7 +200,6 @@ export default function MeusConvitesPage() {
           onCriado={aoCriarConvite}
         />
       )}
-
       {conviteRevisar && (
         <RevisarConviteDrawer
           key={conviteRevisar}

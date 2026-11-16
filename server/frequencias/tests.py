@@ -121,6 +121,14 @@ class RegrasDePrazoTests(CenarioFrequencia):
         self.assertEqual(meses[0], meses_atras(3))
         self.assertEqual(meses[-1], primeiro_dia(timezone.localdate(self.vinculo.desligado_em)))
 
+    def test_vinculo_aguardando_termo_nao_tem_meses_de_frequencia(self):
+        self.vinculo.status = StatusVinculo.AGUARDANDO_TERMO
+        self.assertEqual(meses_do_vinculo(self.vinculo), [])
+
+    def test_periodo_comeca_no_inicio_do_vinculo_quando_ha(self):
+        self.vinculo.data_inicio = meses_atras(1) + timedelta(days=3)
+        self.assertEqual(meses_do_vinculo(self.vinculo)[0], meses_atras(1))
+
     def test_periodo_respeita_o_fim_da_vigencia(self):
         self.vinculo.bolsa.data_fim_vigencia = meses_atras(2) + timedelta(days=5)
         self.assertEqual(meses_do_vinculo(self.vinculo)[-1], meses_atras(2))

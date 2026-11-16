@@ -1,4 +1,3 @@
-from collections import Counter
 from datetime import date
 
 from django.utils import timezone
@@ -9,13 +8,17 @@ from openpyxl.utils import get_column_letter
 from bolsas.models import StatusBolsa, TipoBolsa
 from bolsistas.models import SituacaoRelatorio, StatusVinculo, VinculoBolsista
 from bolsistas.regras import relatorio_do_vinculo
+from editais.models import Edital
 
-from .models import Frequencia, SolicitacaoFrequencia, StatusFrequencia
+from .comprovantes import situacao_do_prazo
+from .models import Frequencia, SolicitacaoFrequencia
 from .regras import (
+    SituacaoNaArea,
     frequencia_pendente,
     meses_do_vinculo,
     motivo_bloqueio_lancamento,
     prazo_do_mes,
+    situacao_na_area,
     status_do_mes,
 )
 from .serializers import FrequenciaSerializer, representar_mes
@@ -33,8 +36,13 @@ def vinculos_da_area(usuario):
 
 
 def frequencias_indexadas(vinculos):
-    """Frequências dos vínculos, por (vínculo, mês), em uma consulta só."""
-    frequencias = Frequencia.objects.filter(vinculo__in=vinculos)
+    """Frequências vigentes dos vínculos, por (vínculo, mês), em uma consulta só."""
+    frequencias = Frequencia.objects.filter(vinculo__in=vinculos).select_related(
+        "lancada_por",
+        "autorizacao_area_por",
+        "vinculo__aluno__perfil_aluno",
+        "vinculo__bolsa__projeto",
+    )
     return {(f.vinculo_id, f.mes_referencia): f for f in frequencias}
 
 
@@ -49,56 +57,129 @@ def _formatar_data(data):
     return data.isoformat() if data else None
 
 
-def situacao_da_area(usuario, ano, hoje=None):
-    """Status de cada bolsista da área em cada mês do ano (US56)."""
-    hoje = hoje or timezone.localdate()
-    ultimo_mes = 12 if ano < hoje.year else hoje.month
-    meses = (
-        [date(ano, numero, 1) for numero in range(1, ultimo_mes + 1)] if ano <= hoje.year else []
+def _bolsa_resumida(bolsa):
+    return {
+        "modalidade": bolsa.modalidade,
+        "carga_horaria_semanal": bolsa.carga_horaria_semanal,
+        "valor_mensal": f"{bolsa.valor_mensal:.2f}",
+    }
+
+
+def editais_da_area(usuario):
+    """Editais com bolsistas na área, para o filtro da tela de frequências."""
+    return (
+        Edital.objects.filter(bolsas__vinculos__in=vinculos_da_area(usuario))
+        .distinct()
+        .order_by("-id")
     )
 
-    vinculos = list(vinculos_da_area(usuario).order_by("bolsa__projeto__titulo", "aluno__nome"))
-    frequencias = frequencias_indexadas(vinculos)
-    totais = Counter()
-    linhas = []
 
+def frequencias_da_area(usuario, edital_id, mes, hoje=None):
+    """Situação de cada bolsista da área num edital e mês, com o lançamento e o comprovante."""
+    hoje = hoje or timezone.localdate()
+    vinculos = [
+        vinculo
+        for vinculo in vinculos_da_area(usuario)
+        .filter(bolsa__edital_id=edital_id)
+        .select_related("aluno__perfil_aluno")
+        .order_by("bolsa__projeto__titulo", "aluno__nome")
+        if mes in meses_do_vinculo(vinculo, hoje)
+    ]
+    frequencias = frequencias_indexadas(vinculos)
+    solicitacoes = solicitacoes_abertas_indexadas(vinculos)
+    linhas = []
     for vinculo in vinculos:
-        periodo = set(meses_do_vinculo(vinculo, hoje))
-        if not periodo.intersection(meses):
-            continue
-        celulas = []
-        for mes in meses:
-            if mes not in periodo:
-                celulas.append(None)
-                continue
-            frequencia = frequencias.get((vinculo.id, mes))
-            status = status_do_mes(frequencia)
-            totais[status] += 1
-            celulas.append(
-                {
-                    "status": status,
-                    "pendente": frequencia_pendente(vinculo, mes, frequencia, hoje),
-                    "fora_do_prazo": bool(frequencia and frequencia.fora_do_prazo),
-                }
-            )
+        frequencia = frequencias.get((vinculo.id, mes))
+        solicitacao = solicitacoes.get((vinculo.id, mes))
+        perfil = getattr(vinculo.aluno, "perfil_aluno", None)
+        situacao = situacao_na_area(vinculo, mes, frequencia, solicitacao, hoje)
         linhas.append(
             {
                 "vinculo_id": vinculo.id,
                 "aluno_nome": vinculo.aluno.nome,
-                "status_vinculo": vinculo.status,
+                "aluno_matricula": (perfil.matricula if perfil else "") or "",
                 "projeto_titulo": vinculo.bolsa.projeto.titulo,
                 "coordenador_projeto_nome": vinculo.bolsa.projeto.coordenador_projeto.usuario.nome,
-                "edital_ano_codigo": vinculo.bolsa.edital.ano_codigo,
-                "meses": celulas,
+                "bolsa": _bolsa_resumida(vinculo.bolsa),
+                "mes_referencia": representar_mes(mes),
+                "prazo": _formatar_data(prazo_do_mes(vinculo.bolsa.edital, mes)),
+                "situacao": situacao,
+                "situacao_display": SituacaoNaArea.ROTULOS[situacao],
+                "solicitada_em": solicitacao.criada_em if solicitacao else None,
+                "frequencia": FrequenciaSerializer(frequencia).data if frequencia else None,
             }
         )
+    return linhas
 
-    return {
-        "ano": ano,
-        "meses": [representar_mes(mes) for mes in meses],
-        "totais": {status: totais[status] for status in StatusFrequencia.values},
-        "bolsistas": linhas,
-    }
+
+COLUNAS_DA_AREA = [
+    ("Edital", 12),
+    ("Mês", 10),
+    ("Bolsista", 30),
+    ("Matrícula", 14),
+    ("Projeto", 36),
+    ("Coordenador do projeto", 28),
+    ("Bolsa", 14),
+    ("Valor mensal", 14),
+    ("Situação", 26),
+    ("Pagamento", 22),
+    ("Prazo", 12),
+    ("Lançada em", 18),
+    ("Lançada por", 26),
+    ("Protocolo", 18),
+    ("Observação de prazo", 48),
+]
+
+
+def planilha_da_area(edital, mes, linhas):
+    """Extrato da situação dos bolsistas da área num edital e mês, para o Excel."""
+    planilha = Workbook()
+    aba = planilha.active
+    aba.title = f"Frequências {mes:%m-%Y}"
+    aba.append([titulo for titulo, _ in COLUNAS_DA_AREA])
+    for celula in aba[1]:
+        celula.font = Font(bold=True)
+    for indice, (_, largura) in enumerate(COLUNAS_DA_AREA, start=1):
+        aba.column_dimensions[get_column_letter(indice)].width = largura
+
+    pagamentos = {"AUTORIZADO": "Autorizado", "NEGADO": "Não autorizado"}
+    for linha in linhas:
+        frequencia = linha["frequencia"]
+        registro = Frequencia.objects.get(pk=frequencia["id"]) if frequencia else None
+        aba.append(
+            [
+                edital.ano_codigo,
+                f"{mes:%m/%Y}",
+                linha["aluno_nome"],
+                linha["aluno_matricula"],
+                linha["projeto_titulo"],
+                linha["coordenador_projeto_nome"],
+                f"{linha['bolsa']['modalidade']} {linha['bolsa']['carga_horaria_semanal']}h",
+                float(linha["bolsa"]["valor_mensal"]),
+                linha["situacao_display"],
+                (
+                    pagamentos.get(frequencia["status_pagamento"], "Aguardando autorização")
+                    if frequencia
+                    else ""
+                ),
+                date.fromisoformat(linha["prazo"]) if linha["prazo"] else None,
+                (
+                    timezone.localtime(registro.lancada_em).replace(tzinfo=None)
+                    if registro
+                    else None
+                ),
+                frequencia["lancada_por_nome"] if frequencia else "",
+                frequencia["protocolo"] if frequencia else "",
+                situacao_do_prazo(registro) if registro else "",
+            ]
+        )
+        aba.cell(row=aba.max_row, column=8).number_format = '"R$" #,##0.00'
+        aba.cell(row=aba.max_row, column=11).number_format = "dd/mm/yyyy"
+        aba.cell(row=aba.max_row, column=12).number_format = "dd/mm/yyyy hh:mm"
+
+    aba.freeze_panes = "A2"
+    aba.auto_filter.ref = aba.dimensions
+    return planilha
 
 
 def _relatorio_pendente(vinculo, hoje):
@@ -233,6 +314,13 @@ def historico_do_aluno(usuario, hoje=None):
                     "justificativa_pagamento": (
                         frequencia.justificativa_pagamento if frequencia else ""
                     ),
+                    "aguarda_area": bool(frequencia and frequencia.aguarda_area),
+                    "frequencia_id": frequencia.id if frequencia else None,
+                    "comprovante": (
+                        FrequenciaSerializer(frequencia).data["comprovante"]
+                        if frequencia and not frequencia.aguarda_area
+                        else None
+                    ),
                 }
             )
         relatorio = relatorio_do_vinculo(vinculo)
@@ -244,6 +332,8 @@ def historico_do_aluno(usuario, hoje=None):
                 "coordenador_nome": vinculo.bolsa.projeto.coordenador_projeto.usuario.nome,
                 "edital_ano_codigo": vinculo.bolsa.edital.ano_codigo,
                 "edital_nome": vinculo.bolsa.edital.nome,
+                "valor_mensal": f"{vinculo.bolsa.valor_mensal:.2f}",
+                "dia_limite_frequencia": vinculo.bolsa.edital.dia_limite_frequencia,
                 "relatorio": (
                     {
                         "situacao": relatorio.situacao,
