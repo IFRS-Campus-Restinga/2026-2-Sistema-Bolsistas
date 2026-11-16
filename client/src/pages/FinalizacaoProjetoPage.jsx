@@ -14,11 +14,13 @@ import {
   PageHeader,
   Prazo,
   StatusPill,
+  FiltroSelect,
   Tabs,
   useConfirm,
   useToast,
   useVisualizador,
 } from '../components'
+import { distintosDecrescentes, TODOS } from '../utils/filtros'
 import { formatarData, formatarDataHora } from '../utils/dataHora'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 import AvaliarRelatorioDrawer from './AvaliarRelatorioDrawer'
@@ -204,6 +206,7 @@ export default function FinalizacaoProjetoPage() {
   const [bolsas, setBolsas] = useState(null)
   const [erro, setErro] = useState('')
   const [aba, setAba] = useState('andamento')
+  const [editalEscolhido, setEditalEscolhido] = useState(null)
   const [avaliando, setAvaliando] = useState(null)
   const [solicitando, setSolicitando] = useState(null)
   const [versao, setVersao] = useState(0)
@@ -253,8 +256,14 @@ export default function FinalizacaoProjetoPage() {
     })
   }
 
-  const andamento = (bolsas ?? []).filter((bolsa) => bolsa.status !== 'ENCERRADA')
-  const finalizadas = (bolsas ?? []).filter((bolsa) => bolsa.status === 'ENCERRADA')
+  // Padrão: o edital mais recente com bolsas.
+  const editais = distintosDecrescentes((bolsas ?? []).map((bolsa) => bolsa.edital_ano_codigo))
+  const edital = editalEscolhido ?? editais[0] ?? TODOS
+  const doEdital = (bolsas ?? []).filter(
+    (bolsa) => edital === TODOS || bolsa.edital_ano_codigo === edital
+  )
+  const andamento = doEdital.filter((bolsa) => bolsa.status !== 'ENCERRADA')
+  const finalizadas = doEdital.filter((bolsa) => bolsa.status === 'ENCERRADA')
   const lista = aba === 'andamento' ? andamento : finalizadas
 
   return (
@@ -264,6 +273,17 @@ export default function FinalizacaoProjetoPage() {
         description="Solicite o relatório final, emita o parecer e faça a finalização da bolsa. A coordenação de área é notificada para tomar ciência."
       />
       {erro && <Alert tone="error">{erro}</Alert>}
+      {editais.length > 1 && (
+        <div className="mb-2 flex justify-end">
+          <FiltroSelect
+            label="Edital"
+            value={edital}
+            onChange={setEditalEscolhido}
+            opcoes={editais.map((valor) => ({ valor, rotulo: valor }))}
+            rotuloTodos="Todos os editais"
+          />
+        </div>
+      )}
       <Tabs
         value={aba}
         onChange={setAba}

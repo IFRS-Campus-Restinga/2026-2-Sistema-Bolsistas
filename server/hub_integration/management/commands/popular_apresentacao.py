@@ -305,7 +305,8 @@ class Command(BaseCommand):
         inicio_vigencia, fim_vigencia = vigencia
         edital = Edital.objects.create(
             nome=nome,
-            ano_codigo=f"{self.hoje.year}-{codigo}",
+            # O ano do código é o da abertura das inscrições (o filtro por ano usa o código).
+            ano_codigo=f"{self.dia(abertura).year}-{codigo}",
             link_documento_oficial="https://ifrs.edu.br/restinga/editais",
             status=status,
             data_abertura_inscricoes=self.dia(abertura),
@@ -853,6 +854,23 @@ class Command(BaseCommand):
             termos_aceitos=True,
             data_resposta_aluno=self.momento(-3),
         )
+        # Reenvio pedido: o coordenador devolveu a documentação com o histórico recusado.
+        henrique = convite(
+            "aluno-henrique",
+            StatusConvite.EM_PREENCHIMENTO,
+            -6,
+            termos_aceitos=True,
+            data_resposta_aluno=self.momento(-5),
+            data_envio_documentos=self.momento(-5),
+            justificativa_rejeicao=(
+                "O histórico escolar está ilegível. Envie uma versão digitalizada com boa "
+                "resolução."
+            ),
+        )
+        self.documentos(henrique, recusar="Arquivo ilegível.", decidido_por=self.marcos)
+        Notificacao.para(henrique.aluno).aviso().titulo("Documentação devolvida").mensagem(
+            f'O coordenador pediu o reenvio de documentos do convite no projeto "{b8.projeto.titulo}".'
+        ).destino(Destino.ALUNO_CONVITES).enviar()
 
     def edital_em_vigencia(self):
         """Bolsistas ativos com frequências, relatórios, desligamentos e vaga cancelada."""

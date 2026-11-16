@@ -3,12 +3,14 @@ import { dadosBancariosFetch } from '../api'
 import {
   Alert,
   Button,
+  Card,
   Carregando,
   FileField,
-  FormActions,
   FormField,
   PageHeader,
+  SectionTitle,
   TextInput,
+  useVisualizador,
 } from '../components'
 
 function mensagemErro(dados, mensagemPadrao) {
@@ -38,6 +40,8 @@ export default function DadosBancariosPage() {
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
   const [sucesso, setSucesso] = useState('')
+  const [removido, setRemovido] = useState(false)
+  const [visualizar, visualizador] = useVisualizador()
 
   useEffect(() => {
     let ativo = true
@@ -95,7 +99,7 @@ export default function DadosBancariosPage() {
     setErro('')
     setSucesso('')
 
-    if (!comprovante && !comprovanteUrl) {
+    if (!comprovante && (!comprovanteUrl || removido)) {
       setErro('Envie um comprovante bancário.')
       setSalvando(false)
       return
@@ -133,6 +137,7 @@ export default function DadosBancariosPage() {
         conta: dados.conta,
       })
       setComprovante(null)
+      setRemovido(false)
       setComprovanteUrl(dados.comprovante_url)
       setCadastroCompleto(dados.cadastro_completo)
       setCadastroExistente(true)
@@ -144,6 +149,18 @@ export default function DadosBancariosPage() {
     }
   }
 
+  // O comprovante já enviado aparece no campo até o bolsista trocar ou remover.
+  const nomeDoArquivo =
+    comprovante?.name || (comprovanteUrl && !removido ? 'Comprovante enviado' : '')
+
+  function visualizarComprovante() {
+    visualizar({
+      label: 'Comprovante bancário',
+      fileName: comprovante?.name || 'comprovante bancário',
+      url: comprovante ? URL.createObjectURL(comprovante) : comprovanteUrl,
+    })
+  }
+
   return (
     <>
       <PageHeader
@@ -151,116 +168,128 @@ export default function DadosBancariosPage() {
         description="A conta deve estar no seu nome (CPF do bolsista)."
       />
 
-      <p className="max-w-[760px]">
-        Estes dados são obrigatórios antes que o Coordenador de Projeto possa indicá-lo como titular
-        de uma bolsa. A conta cadastrada precisa ser de sua própria titularidade.
-      </p>
+      <div className="max-w-xl">
+        {!cadastroCompleto && !carregando && (
+          <Alert tone="warning">
+            Complete o cadastro para poder ser indicado(a) como bolsista: matrícula, curso, CPF,
+            banco, agência, conta e comprovante.
+          </Alert>
+        )}
+        {erro && <Alert tone="error">{erro}</Alert>}
+        {sucesso && <Alert tone="success">{sucesso}</Alert>}
 
-      {!cadastroCompleto && !carregando && (
-        <Alert tone="error">
-          Matrícula, curso, CPF, banco, agência, conta e comprovante devem ser informados para
-          concluir o cadastro.
-        </Alert>
-      )}
+        {carregando ? (
+          <Carregando texto="Carregando dados bancários..." />
+        ) : (
+          <form onSubmit={salvar}>
+            <Card>
+              <SectionTitle title="Identificação" />
+              <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
+                <FormField label="Matrícula">
+                  <TextInput
+                    name="matricula"
+                    value={form.matricula}
+                    placeholder="Ex.: 2026000001"
+                    onChange={atualizarCampo}
+                    disabled={salvando}
+                    maxLength={11}
+                    required
+                  />
+                </FormField>
+                <FormField label="CPF">
+                  <TextInput
+                    name="cpf"
+                    value={form.cpf}
+                    placeholder="Ex.: 000.000.000-00"
+                    onChange={atualizarCampo}
+                    disabled={salvando}
+                    maxLength={14}
+                    required
+                  />
+                </FormField>
+              </div>
+              <FormField label="Curso">
+                <TextInput
+                  name="curso"
+                  value={form.curso}
+                  placeholder="Ex.: Engenharia de Software"
+                  onChange={atualizarCampo}
+                  disabled={salvando}
+                  maxLength={150}
+                  required
+                />
+              </FormField>
 
-      {erro && <Alert tone="error">{erro}</Alert>}
-      {sucesso && <Alert tone="success">{sucesso}</Alert>}
-
-      {carregando ? (
-        <Carregando texto="Carregando dados bancários..." />
-      ) : (
-        <form onSubmit={salvar} className="mt-4 max-w-[420px] rounded-xl bg-white p-5.5">
-          <FormField label="Matrícula">
-            <TextInput
-              name="matricula"
-              value={form.matricula}
-              placeholder="Ex.: 2026000001"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              maxLength={11}
-              required
-            />
-          </FormField>
-
-          <FormField label="Curso">
-            <TextInput
-              name="curso"
-              value={form.curso}
-              placeholder="Ex.: Engenharia de Software"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              maxLength={150}
-              required
-            />
-          </FormField>
-
-          <FormField label="CPF">
-            <TextInput
-              name="cpf"
-              value={form.cpf}
-              placeholder="Ex.: 000.000.000-00"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              maxLength={14}
-              required
-            />
-          </FormField>
-
-          <FormField label="Banco">
-            <TextInput
-              name="banco"
-              value={form.banco}
-              placeholder="Ex.: Banco do Brasil"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              required
-            />
-          </FormField>
-
-          <FormField label="Agência">
-            <TextInput
-              name="agencia"
-              value={form.agencia}
-              placeholder="Ex.: 1234-5"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              required
-              pattern="[0-9]+(-[0-9Xx])?"
-              title="Use somente números e, se necessário, hífen antes do dígito."
-            />
-          </FormField>
-
-          <FormField label="Conta">
-            <TextInput
-              name="conta"
-              value={form.conta}
-              placeholder="Ex.: 67890-1"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              required
-              pattern="[0-9]+(-[0-9Xx])?"
-              title="Use somente números e, se necessário, hífen antes do dígito."
-            />
-          </FormField>
-
-          <FormField label="Comprovante bancário (cartão, extrato etc.)">
-            <FileField
-              value={comprovante?.name || ''}
-              onChange={setComprovante}
-              accept=".pdf,.jpg,.jpeg,.png"
-              disabled={salvando}
-            />
-
-            {comprovanteUrl && !comprovante && <a href={comprovanteUrl}>Ver comprovante enviado</a>}
-          </FormField>
-
-          <FormActions>
-            <Button type="submit" variant="primary" loading={salvando}>
-              {cadastroExistente ? 'Atualizar' : 'Salvar'}
-            </Button>
-          </FormActions>
-        </form>
-      )}
+              <div className="mt-2 border-t border-gray-100 pt-4">
+                <SectionTitle title="Conta bancária" />
+              </div>
+              <FormField label="Banco">
+                <TextInput
+                  name="banco"
+                  value={form.banco}
+                  placeholder="Ex.: Banco do Brasil"
+                  onChange={atualizarCampo}
+                  disabled={salvando}
+                  required
+                />
+              </FormField>
+              <div className="grid grid-cols-2 gap-x-4">
+                <FormField label="Agência">
+                  <TextInput
+                    name="agencia"
+                    value={form.agencia}
+                    placeholder="Ex.: 1234-5"
+                    onChange={atualizarCampo}
+                    disabled={salvando}
+                    required
+                    pattern="[0-9]+(-[0-9Xx])?"
+                    title="Use somente números e, se necessário, hífen antes do dígito."
+                  />
+                </FormField>
+                <FormField label="Conta corrente">
+                  <TextInput
+                    name="conta"
+                    value={form.conta}
+                    placeholder="Ex.: 67890-1"
+                    onChange={atualizarCampo}
+                    disabled={salvando}
+                    required
+                    pattern="[0-9]+(-[0-9Xx])?"
+                    title="Use somente números e, se necessário, hífen antes do dígito."
+                  />
+                </FormField>
+              </div>
+              <FormField
+                label="Comprovante bancário"
+                hint="Extrato ou cartão com nome, agência e conta visíveis (PDF ou imagem)."
+              >
+                <FileField
+                  value={nomeDoArquivo}
+                  onChange={(arquivo) => {
+                    setComprovante(arquivo)
+                    if (!arquivo) setRemovido(true)
+                    setErro('')
+                    setSucesso('')
+                  }}
+                  accept=".pdf,.jpg,.jpeg,.png"
+                  disabled={salvando}
+                  onPreview={nomeDoArquivo ? visualizarComprovante : undefined}
+                />
+              </FormField>
+              <div className="flex justify-end">
+                <Button type="submit" variant="primary" loading={salvando}>
+                  {cadastroExistente ? 'Salvar alterações' : 'Salvar'}
+                </Button>
+              </div>
+            </Card>
+          </form>
+        )}
+        <p className="mt-3 text-xs text-gray-500">
+          Estes dados são obrigatórios antes que o coordenador de projeto possa indicar você como
+          bolsista, e a conta precisa ser de sua titularidade.
+        </p>
+      </div>
+      {visualizador}
     </>
   )
 }

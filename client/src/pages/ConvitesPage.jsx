@@ -198,16 +198,33 @@ export default function ConvitesPage() {
   )
 }
 
-/** Dentro do card: documentos com a decisão (e o motivo do recusado) e a justificativa da
- * rejeição definitiva. */
+/** Dentro do card: o destaque do rejeitado ou do reenvio pedido e os documentos com a
+ * decisão (e o motivo do recusado). */
 function DetalhesDoConvite({ convite }) {
   const docs = documentosParaViewer(convite.documentos)
   const decididos = docs.some((doc) => doc.decision && doc.decision !== 'PENDENTE')
-  if (!decididos && convite.status !== 'REJEITADO') return null
+  const rejeitado = convite.status === 'REJEITADO'
+  const reenvio = convite.status === 'EM_PREENCHIMENTO' && Boolean(convite.justificativa_rejeicao)
+  if (!decididos && !rejeitado && !reenvio) return null
   return (
     <div className="flex flex-col gap-2 border-t border-gray-100 pt-3">
-      {convite.status === 'REJEITADO' && convite.justificativa_rejeicao && (
-        <p className="text-xs text-red-600">Motivo: {convite.justificativa_rejeicao}</p>
+      {rejeitado && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2">
+          <div className="text-[13px] font-semibold text-red-700">
+            Convite rejeitado pelo coordenador
+          </div>
+          {convite.justificativa_rejeicao && (
+            <p className="mt-0.5 text-[13px] text-red-700">{convite.justificativa_rejeicao}</p>
+          )}
+        </div>
+      )}
+      {reenvio && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+          <div className="text-[13px] font-semibold text-amber-800">
+            Você precisa reenviar documentos
+          </div>
+          <p className="mt-0.5 text-[13px] text-amber-800">{convite.justificativa_rejeicao}</p>
+        </div>
       )}
       {decididos && <DocChips docs={docs} />}
     </div>

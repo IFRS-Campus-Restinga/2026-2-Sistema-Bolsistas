@@ -17,10 +17,13 @@ import {
   PageHeader,
   StatusPill,
   Stepper,
+  FiltroSelect,
   Tabs,
   useConfirm,
   useToast,
 } from '../components'
+import { anoDoCodigo, anoPadrao, distintosDecrescentes, TODOS } from '../utils/filtros'
+import { useAuth } from '../contexts/useAuth'
 import { baixarComprovanteInscricao } from '../utils/comprovante'
 import { formatarDataHora } from '../utils/dataHora'
 import { documentosParaViewer } from '../utils/documentos'
@@ -66,6 +69,8 @@ export default function MinhasInscricoesPage({ onNav, onRecurso }) {
   const [erro, setErro] = useState('')
   const [versao, setVersao] = useState(0)
   const [aba, setAba] = useState('ativas')
+  const [anoEscolhido, setAnoEscolhido] = useState(null)
+  const { me } = useAuth()
   const [editando, setEditando] = useState(null)
   const [comprovante, setComprovante] = useState(null)
   const [resultadoBolsaId, setResultadoBolsaId] = useState(null)
@@ -121,8 +126,15 @@ export default function MinhasInscricoesPage({ onNav, onRecurso }) {
     })
   }
 
-  const ativas = (inscricoes ?? []).filter((inscricao) => !encerrada(inscricao))
-  const encerradas = (inscricoes ?? []).filter(encerrada)
+  const anos = distintosDecrescentes(
+    (inscricoes ?? []).map((inscricao) => anoDoCodigo(inscricao.edital_ano_codigo))
+  )
+  const ano = anoEscolhido ?? anoPadrao(anos, me?.hoje)
+  const doAno = (inscricoes ?? []).filter(
+    (inscricao) => ano === TODOS || anoDoCodigo(inscricao.edital_ano_codigo) === ano
+  )
+  const ativas = doAno.filter((inscricao) => !encerrada(inscricao))
+  const encerradas = doAno.filter(encerrada)
   const lista = aba === 'ativas' ? ativas : encerradas
 
   return (
@@ -132,6 +144,17 @@ export default function MinhasInscricoesPage({ onNav, onRecurso }) {
         description="Acompanhe cada etapa das suas candidaturas."
       />
       {erro && <Alert tone="error">{erro}</Alert>}
+      {anos.length > 1 && (
+        <div className="mb-2 flex justify-end">
+          <FiltroSelect
+            label="Ano"
+            value={ano}
+            onChange={setAnoEscolhido}
+            opcoes={anos.map((valor) => ({ valor, rotulo: valor }))}
+            rotuloTodos="Todos os anos"
+          />
+        </div>
+      )}
       <Tabs
         value={aba}
         onChange={setAba}

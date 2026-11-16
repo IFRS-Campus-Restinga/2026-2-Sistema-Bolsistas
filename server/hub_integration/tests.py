@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.models import Usuario
@@ -20,6 +21,11 @@ class TrocaPerfilDevTests(APITestCase):
     def test_whoami_informa_modo_dev_ligado(self, _hub):
         self._entrar("aluno")
         self.assertIs(self._whoami().data["modo_dev"], True)
+
+    @override_settings(DEBUG=True)
+    def test_whoami_informa_a_data_do_servidor(self, _hub):
+        self._entrar("aluno")
+        self.assertEqual(self._whoami().data["hoje"], timezone.localdate())
 
     @override_settings(DEBUG=True)
     def test_whoami_informa_modo_dev_desligado(self, _hub):

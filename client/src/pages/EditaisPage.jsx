@@ -7,12 +7,15 @@ import {
   Carregando,
   Cronograma,
   EmptyState,
+  FiltroSelect,
   IconFileText,
   IconPlus,
   PageHeader,
   StatusPill,
 } from '../components'
 import { formatarData } from '../utils/dataHora'
+import { anoDoCodigo, anoPadrao, distintosDecrescentes, TODOS } from '../utils/filtros'
+import { useAuth } from '../contexts/useAuth'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 import EditalEditor from './EditalEditor'
 
@@ -25,6 +28,8 @@ export default function EditaisPage() {
   const [erro, setErro] = useState('')
   const [editando, setEditando] = useState(null)
   const [versao, setVersao] = useState(0)
+  const [anoEscolhido, setAnoEscolhido] = useState(null)
+  const { me } = useAuth()
 
   useEffect(() => {
     if (editando !== null) return undefined
@@ -61,7 +66,12 @@ export default function EditaisPage() {
     )
   }
 
-  const visiveis = (editais ?? []).filter((edital) => edital.status !== 'ARQUIVADO')
+  const naoArquivados = (editais ?? []).filter((edital) => edital.status !== 'ARQUIVADO')
+  const anos = distintosDecrescentes(naoArquivados.map((edital) => anoDoCodigo(edital.ano_codigo)))
+  const ano = anoEscolhido ?? anoPadrao(anos, me?.hoje)
+  const visiveis = naoArquivados.filter(
+    (edital) => ano === TODOS || anoDoCodigo(edital.ano_codigo) === ano
+  )
 
   return (
     <>
@@ -75,6 +85,17 @@ export default function EditaisPage() {
         }
       />
       {erro && <Alert tone="error">{erro}</Alert>}
+      {anos.length > 1 && (
+        <div className="mb-4 flex justify-end">
+          <FiltroSelect
+            label="Ano"
+            value={ano}
+            onChange={setAnoEscolhido}
+            opcoes={anos.map((valor) => ({ valor, rotulo: valor }))}
+            rotuloTodos="Todos os anos"
+          />
+        </div>
+      )}
       {!editais && !erro ? (
         <Carregando texto="Carregando editais..." />
       ) : visiveis.length === 0 ? (

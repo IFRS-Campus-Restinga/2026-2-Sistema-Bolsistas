@@ -70,6 +70,7 @@ class InscricaoSerializer(serializers.ModelSerializer):
     bolsa_tipo_display = serializers.CharField(source="bolsa.get_tipo_display", read_only=True)
     projeto_titulo = serializers.CharField(source="bolsa.projeto.titulo", read_only=True)
     edital_nome = serializers.CharField(source="bolsa.edital.nome", read_only=True)
+    edital_ano_codigo = serializers.CharField(source="bolsa.edital.ano_codigo", read_only=True)
     bolsa_modalidade = serializers.CharField(source="bolsa.modalidade", read_only=True)
     bolsa_carga_horaria_semanal = serializers.IntegerField(
         source="bolsa.carga_horaria_semanal", read_only=True
@@ -92,6 +93,7 @@ class InscricaoSerializer(serializers.ModelSerializer):
             "bolsa",
             "projeto_titulo",
             "edital_nome",
+            "edital_ano_codigo",
             "bolsa_tipo_display",
             "bolsa_modalidade",
             "bolsa_carga_horaria_semanal",
