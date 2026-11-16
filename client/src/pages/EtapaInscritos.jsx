@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { inscricoesFetch } from '../api'
 import { Alert, Avatar, Button, DataTable, Hint, StatusPill, useToast } from '../components'
+import { cursoComPeriodo } from '../utils/cursoPeriodo'
 import { iniciais } from '../utils/iniciais'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 import CandidatoAnaliseDrawer from './CandidatoAnaliseDrawer'
@@ -84,7 +85,7 @@ export default function EtapaInscritos({ bolsa, onMudou }) {
       <span className="font-medium text-gray-900">{candidato.aluno_nome}</span>
     </span>,
     <span key="curso" className="text-gray-600">
-      {candidato.aluno_curso || '—'}
+      {cursoComPeriodo(candidato.aluno_curso, candidato.aluno_periodo) || '—'}
     </span>,
     <DecisoesDosDocumentos key="documentos" decisoes={candidato.decisoes_documentos ?? []} />,
     candidato.data_envio ? new Date(candidato.data_envio).toLocaleDateString('pt-BR') : '—',

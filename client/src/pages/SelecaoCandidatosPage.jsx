@@ -11,6 +11,7 @@ import {
   Stepper,
   StatusPill,
   Tabs,
+  Termo,
 } from '../components'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 import EtapaInscritos from './EtapaInscritos'
@@ -126,7 +127,13 @@ export default function SelecaoCandidatosPage() {
     <>
       <PageHeader
         title="Seleção de candidatos"
-        description="Escolha uma bolsa para fazer a homologação das inscrições, julgar recursos, lançar notas e indicar bolsistas."
+        description={
+          <>
+            Escolha uma bolsa para fazer a <Termo id="homologacao">homologação</Termo> das
+            inscrições, julgar <Termo id="recurso">recursos</Termo>, lançar notas e indicar
+            bolsistas.
+          </>
+        }
       />
 
       {carregando ? (
@@ -137,7 +144,11 @@ export default function SelecaoCandidatosPage() {
           <Button onClick={recarregar}>Tentar novamente</Button>
         </>
       ) : bolsas.length === 0 ? (
-        <EmptyState icon={<IconFunnel />} title="Nenhuma bolsa com seleção em andamento" />
+        <EmptyState
+          icon={<IconFunnel />}
+          title="Nenhuma bolsa com seleção em andamento"
+          description="As bolsas aprovadas pela coordenação de área aparecem aqui quando as inscrições abrem."
+        />
       ) : (
         <>
           <BolsaPicker

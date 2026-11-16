@@ -444,6 +444,7 @@ class VinculoDoCoordenadorSerializer(serializers.ModelSerializer):
     aluno_nome = serializers.CharField(source="aluno.nome", read_only=True)
     aluno_email = serializers.EmailField(source="aluno.email", read_only=True)
     aluno_curso = serializers.SerializerMethodField()
+    aluno_periodo = serializers.SerializerMethodField()
     frequencias_recentes = serializers.SerializerMethodField()
     origem_display = serializers.CharField(source="get_origem_display", read_only=True)
     bolsa_id = serializers.IntegerField(source="bolsa.id", read_only=True)
@@ -471,6 +472,7 @@ class VinculoDoCoordenadorSerializer(serializers.ModelSerializer):
             "aluno_nome",
             "aluno_email",
             "aluno_curso",
+            "aluno_periodo",
             "data_inicio",
             "criado_em",
             "frequencias_recentes",
@@ -495,6 +497,10 @@ class VinculoDoCoordenadorSerializer(serializers.ModelSerializer):
             "motivo_bloqueio_solicitacao",
             "vaga_cancelada",
         ]
+
+    def get_aluno_periodo(self, vinculo):
+        perfil = getattr(vinculo.aluno, "perfil_aluno", None)
+        return perfil.periodo if perfil else None
 
     def get_aluno_curso(self, vinculo):
         perfil = getattr(vinculo.aluno, "perfil_aluno", None)

@@ -8,6 +8,9 @@ import {
   Card,
   Carregando,
   EmptyState,
+  FiltroSelect,
+  IconChevronLeft,
+  IconChevronRight,
   IconUsers,
   PageHeader,
   SectionTitle,
@@ -17,7 +20,9 @@ import {
   useToast,
   useVisualizador,
 } from '../components'
+import { cursoComPeriodo } from '../utils/cursoPeriodo'
 import { formatarData } from '../utils/dataHora'
+import { TODOS } from '../utils/filtros'
 import { formatarMesCurto } from '../utils/mesReferencia'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 import MotivoModal from './MotivoModal'
@@ -28,6 +33,7 @@ import {
 import RevisarTermoDrawer from './RevisarTermoDrawer'
 
 const OCUPAM_VAGA = ['ATIVO', 'AGUARDANDO_TERMO']
+const BOLSAS_POR_VEZ = 3
 
 function iniciais(nome) {
   const partes = (nome || '?').trim().split(/\s+/)
@@ -76,6 +82,8 @@ export default function MeusBolsistasPage() {
   const [confirmando, setConfirmando] = useState(null)
   const [verComprovante, comprovante] = useComprovanteDesligamento()
   const [revisandoTermo, setRevisandoTermo] = useState(null)
+  const [filtros, setFiltros] = useState({ modalidade: TODOS, carga: TODOS, bolsista: TODOS })
+  const [pagina, setPagina] = useState(0)
   const [visualizar, visualizador] = useVisualizador()
 
   useEffect(() => {
@@ -112,10 +120,36 @@ export default function MeusBolsistasPage() {
   const comBolsistas = (bolsas ?? []).filter((bolsa) =>
     vinculos.some((vinculo) => vinculo.bolsa_id === bolsa.id)
   )
-  const escolhida = comBolsistas.some((bolsa) => bolsa.id === bolsaId)
+
+  // Filtros (CP1): modalidade, carga horária e bolsista (todos os bolsistas do coordenador).
+  const modalidades = [...new Set(comBolsistas.map((bolsa) => bolsa.modalidade))].sort()
+  const cargas = [...new Set(comBolsistas.map((bolsa) => bolsa.carga_horaria_semanal))].sort(
+    (a, b) => a - b
+  )
+  const bolsistas = [...vinculos].sort((a, b) => a.aluno_nome.localeCompare(b.aluno_nome))
+  const doBolsista = vinculos.find((vinculo) => String(vinculo.id) === filtros.bolsista)
+  const filtradas = comBolsistas.filter(
+    (bolsa) =>
+      (filtros.modalidade === TODOS || bolsa.modalidade === filtros.modalidade) &&
+      (filtros.carga === TODOS || String(bolsa.carga_horaria_semanal) === filtros.carga) &&
+      (!doBolsista || bolsa.id === doBolsista.bolsa_id)
+  )
+  function filtrar(campo, valor) {
+    setFiltros((atual) => ({ ...atual, [campo]: valor }))
+    setPagina(0)
+  }
+
+  // Carrossel: três bolsas por vez.
+  const paginas = Math.max(1, Math.ceil(filtradas.length / BOLSAS_POR_VEZ))
+  const paginaAtual = Math.min(pagina, paginas - 1)
+  const visiveis = filtradas.slice(paginaAtual * BOLSAS_POR_VEZ, (paginaAtual + 1) * BOLSAS_POR_VEZ)
+
+  const escolhida = filtradas.some((bolsa) => bolsa.id === bolsaId)
     ? bolsaId
-    : (comBolsistas[0]?.id ?? null)
-  const lista = vinculos.filter((vinculo) => vinculo.bolsa_id === escolhida)
+    : (visiveis[0]?.id ?? null)
+  const lista = vinculos.filter(
+    (vinculo) => vinculo.bolsa_id === escolhida && (!doBolsista || vinculo.id === doBolsista.id)
+  )
 
   async function enviarMotivo(caminho, motivo, mensagem) {
     const response = await bolsistasFetch(caminho, {
@@ -171,8 +205,68 @@ export default function MeusBolsistasPage() {
         />
       ) : (
         <>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <FiltroSelect
+                label="Modalidade"
+                value={filtros.modalidade}
+                onChange={(valor) => filtrar('modalidade', valor)}
+                opcoes={modalidades.map((valor) => ({ valor, rotulo: valor }))}
+                rotuloTodos="Todas"
+              />
+              <FiltroSelect
+                label="Carga"
+                value={filtros.carga}
+                onChange={(valor) => filtrar('carga', valor)}
+                opcoes={cargas.map((valor) => ({ valor: String(valor), rotulo: `${valor}h` }))}
+                rotuloTodos="Todas"
+              />
+              <FiltroSelect
+                label="Bolsista"
+                value={filtros.bolsista}
+                onChange={(valor) => filtrar('bolsista', valor)}
+                opcoes={bolsistas.map((vinculo) => ({
+                  valor: String(vinculo.id),
+                  rotulo: `${vinculo.aluno_nome} · ${vinculo.projeto_titulo}`,
+                }))}
+                rotuloTodos="Todos"
+              />
+            </div>
+            {paginas > 1 && (
+              <span className="flex items-center gap-1 text-xs text-gray-500 tabular-nums">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="Bolsas anteriores"
+                  disabled={paginaAtual === 0}
+                  onClick={() => setPagina(paginaAtual - 1)}
+                >
+                  <IconChevronLeft size={14} />
+                </Button>
+                {paginaAtual * BOLSAS_POR_VEZ + 1}–{paginaAtual * BOLSAS_POR_VEZ + visiveis.length}{' '}
+                de {filtradas.length}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="Próximas bolsas"
+                  disabled={paginaAtual === paginas - 1}
+                  onClick={() => setPagina(paginaAtual + 1)}
+                >
+                  <IconChevronRight size={14} />
+                </Button>
+              </span>
+            )}
+          </div>
+          {filtradas.length === 0 && (
+            <EmptyState
+              compact
+              icon={<IconUsers />}
+              title="Nenhuma bolsa com esses filtros"
+              description="Ajuste a modalidade, a carga horária ou o bolsista."
+            />
+          )}
           <BolsaPicker
-            bolsas={comBolsistas}
+            bolsas={visiveis}
             value={escolhida}
             onChange={setBolsaId}
             meta={(bolsa) => (
@@ -296,7 +390,10 @@ function CartaoBolsista({
             )}
           </div>
           <div className="text-xs text-gray-500">
-            {[vinculo.aluno_curso, desde && `desde ${formatarData(desde)}`]
+            {[
+              cursoComPeriodo(vinculo.aluno_curso, vinculo.aluno_periodo),
+              desde && `desde ${formatarData(desde)}`,
+            ]
               .filter(Boolean)
               .join(' · ')}
           </div>

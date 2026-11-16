@@ -213,6 +213,7 @@ class CandidatoSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     documentacao_completa = serializers.SerializerMethodField()
     aluno_curso = serializers.SerializerMethodField()
+    aluno_periodo = serializers.SerializerMethodField()
     aluno_matricula = serializers.SerializerMethodField()
     decisoes_documentos = serializers.SerializerMethodField()
 
@@ -223,6 +224,7 @@ class CandidatoSerializer(serializers.ModelSerializer):
             "aluno_nome",
             "aluno_email",
             "aluno_curso",
+            "aluno_periodo",
             "aluno_matricula",
             "status",
             "status_display",
@@ -234,6 +236,10 @@ class CandidatoSerializer(serializers.ModelSerializer):
 
     def get_aluno_nome(self, obj):
         return obj.aluno.nome or obj.aluno.get_full_name() or obj.aluno.username
+
+    def get_aluno_periodo(self, obj):
+        perfil = getattr(obj.aluno, "perfil_aluno", None)
+        return perfil.periodo if perfil else None
 
     def get_aluno_curso(self, obj):
         perfil = getattr(obj.aluno, "perfil_aluno", None)

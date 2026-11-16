@@ -222,6 +222,7 @@ class Command(BaseCommand):
             Aluno.objects.filter(usuario=self.u[slug]).update(
                 matricula=f"{self.hoje.year - 1}{indice:05d}",
                 curso=CURSOS[curso],
+                periodo=indice % 7 + 2,
                 cpf=cpf_valido(indice),
                 data_nascimento=nascimento,
                 nome_responsavel_legal=responsavel,

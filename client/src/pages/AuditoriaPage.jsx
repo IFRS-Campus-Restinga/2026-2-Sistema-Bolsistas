@@ -7,6 +7,7 @@ import {
   Button,
   DataTable,
   FormField,
+  Hint,
   PageHeader,
   Paginacao,
   Select,
@@ -354,6 +355,8 @@ export default function AuditoriaPage() {
           </Button>
         </div>
       </form>
+
+      <Hint>Clique em uma ação, usuário ou entidade na tabela para filtrar por ela.</Hint>
 
       {erro && <Alert tone="error">{erro}</Alert>}
 

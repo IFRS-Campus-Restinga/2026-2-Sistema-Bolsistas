@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { editaisFetch } from '../api'
-import { Alert, DataTable, PageHeader, StatusPill, Tabs } from '../components'
+import { Alert, DataTable, PageHeader, StatusPill, Tabs, Termo } from '../components'
 import { formatarData } from '../utils/dataHora'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 import EditalAdminDrawer from './EditalAdminDrawer'
@@ -53,7 +53,10 @@ export default function AdminEditaisPage() {
   const visiveis = editais.filter(
     (edital) => (mostrarArquivados || edital.status !== 'ARQUIVADO') && ABAS[aba](edital)
   )
-  const contar = (filtro) => editais.filter(filtro).length
+  const contar = (filtro) =>
+    editais.filter(
+      (edital) => (mostrarArquivados || edital.status !== 'ARQUIVADO') && filtro(edital)
+    ).length
 
   const linhas = visiveis.map((edital) => [
     <span key="nome" className="font-medium text-gray-900">
@@ -83,10 +86,10 @@ export default function AdminEditaisPage() {
           value={aba}
           onChange={setAba}
           tabs={[
-            { id: 'todos', label: 'Todos' },
+            { id: 'todos', label: 'Todos', count: contar(ABAS.todos) },
             { id: 'EM_VIGOR', label: 'Em vigor', count: contar(ABAS.EM_VIGOR) },
             { id: 'RASCUNHO', label: 'Rascunhos', count: contar(ABAS.RASCUNHO) },
-            { id: 'ENCERRADO', label: 'Encerrados' },
+            { id: 'ENCERRADO', label: 'Encerrados', count: contar(ABAS.ENCERRADO) },
           ]}
         />
         <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-600">
@@ -96,7 +99,7 @@ export default function AdminEditaisPage() {
             onChange={(evento) => setMostrarArquivados(evento.target.checked)}
             className="accent-gray-900"
           />
-          Mostrar arquivados
+          Mostrar <Termo id="arquivado">arquivados</Termo>
         </label>
       </div>
 

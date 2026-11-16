@@ -56,6 +56,7 @@ class MeusDadosBancariosView(APIView):
                     "aluno_nome": request.user.nome,
                     "matricula": aluno.matricula or "",
                     "curso": aluno.curso,
+                    "periodo": aluno.periodo,
                     "cpf": aluno.cpf or "",
                     "banco": "",
                     "agencia": "",

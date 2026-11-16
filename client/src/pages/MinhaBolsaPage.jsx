@@ -588,7 +588,11 @@ function Pagamentos({ meses, valorMensal, onNav }) {
         }
       />
       {lancados.length === 0 ? (
-        <EmptyState compact title="Nenhum mês lançado ainda" />
+        <EmptyState
+          compact
+          title="Nenhum mês lançado ainda"
+          description="Os pagamentos aparecem depois que o coordenador avalia cada mês."
+        />
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {visiveis.map((mes) => (

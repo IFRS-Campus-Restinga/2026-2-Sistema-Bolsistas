@@ -12,6 +12,7 @@ import {
   StatusPill,
   useConfirm,
   useToast,
+  Termo,
 } from '../components'
 import ConvidarBolsistaModal from './ConvidarBolsistaModal'
 import RevisarConviteDrawer from './RevisarConviteDrawer'
@@ -140,7 +141,12 @@ export default function MeusConvitesPage() {
     <>
       <PageHeader
         title="Convites"
-        description="Convide um aluno diretamente para uma bolsa (vínculo direto) e revise a documentação enviada."
+        description={
+          <>
+            Convide um aluno diretamente para uma bolsa (
+            <Termo id="vinculoDireto">vínculo direto</Termo>) e revise a documentação enviada.
+          </>
+        }
       />
       {erro && <Alert tone="error">{erro}</Alert>}
 
@@ -152,7 +158,11 @@ export default function MeusConvitesPage() {
         {!bolsas && !erro ? (
           <Carregando texto="Carregando bolsas..." />
         ) : bolsas?.length === 0 ? (
-          <EmptyState compact title="Nenhuma bolsa elegível" />
+          <EmptyState
+            compact
+            title="Nenhuma bolsa elegível"
+            description="Você pode convidar alunos para bolsas aprovadas que ainda têm vaga."
+          />
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {(bolsas ?? []).map((bolsa) => (

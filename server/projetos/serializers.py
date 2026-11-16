@@ -17,6 +17,9 @@ class ProjetoSerializer(serializers.ModelSerializer):
     A view faz o prefetch de `bolsas__vinculos` para o resumo não gerar uma consulta por projeto.
     """
 
+    coordenador_nome = serializers.CharField(
+        source="coordenador_projeto.usuario.nome", read_only=True
+    )
     tipos_bolsa = serializers.SerializerMethodField()
     bolsas_resumo = serializers.SerializerMethodField()
     vagas_total = serializers.SerializerMethodField()
@@ -34,6 +37,7 @@ class ProjetoSerializer(serializers.ModelSerializer):
             "nome_original_arquivo",
             "ementa_html",
             "criado_em",
+            "coordenador_nome",
             "tipos_bolsa",
             "bolsas_resumo",
             "vagas_total",

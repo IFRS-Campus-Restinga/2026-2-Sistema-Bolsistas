@@ -27,6 +27,7 @@ export default function DadosBancariosPage() {
   const [form, setForm] = useState({
     matricula: '',
     curso: '',
+    periodo: '',
     cpf: '',
     banco: '',
     agencia: '',
@@ -60,6 +61,7 @@ export default function DadosBancariosPage() {
         setForm({
           matricula: dados.matricula || '',
           curso: dados.curso || '',
+          periodo: dados.periodo ?? '',
           cpf: dados.cpf || '',
           banco: dados.banco || '',
           agencia: dados.agencia || '',
@@ -109,6 +111,7 @@ export default function DadosBancariosPage() {
       const body = new FormData()
       body.append('matricula', form.matricula)
       body.append('curso', form.curso)
+      body.append('periodo', form.periodo ?? '')
       body.append('cpf', form.cpf)
       body.append('banco', form.banco)
       body.append('agencia', form.agencia)
@@ -131,6 +134,7 @@ export default function DadosBancariosPage() {
       setForm({
         matricula: dados.matricula,
         curso: dados.curso,
+        periodo: dados.periodo ?? '',
         cpf: dados.cpf,
         banco: dados.banco,
         agencia: dados.agencia,
@@ -208,17 +212,31 @@ export default function DadosBancariosPage() {
                   />
                 </FormField>
               </div>
-              <FormField label="Curso">
-                <TextInput
-                  name="curso"
-                  value={form.curso}
-                  placeholder="Ex.: Engenharia de Software"
-                  onChange={atualizarCampo}
-                  disabled={salvando}
-                  maxLength={150}
-                  required
-                />
-              </FormField>
+              <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-[1fr_8rem]">
+                <FormField label="Curso">
+                  <TextInput
+                    name="curso"
+                    value={form.curso}
+                    placeholder="Ex.: Engenharia de Software"
+                    onChange={atualizarCampo}
+                    disabled={salvando}
+                    maxLength={150}
+                    required
+                  />
+                </FormField>
+                <FormField label="Período">
+                  <TextInput
+                    name="periodo"
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={form.periodo}
+                    placeholder="Ex.: 4"
+                    onChange={atualizarCampo}
+                    disabled={salvando}
+                  />
+                </FormField>
+              </div>
 
               <div className="mt-2 border-t border-gray-100 pt-4">
                 <SectionTitle title="Conta bancária" />

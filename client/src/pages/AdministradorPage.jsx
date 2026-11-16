@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import AdminProjetosPage from './AdminProjetosPage'
 import { useSearchParams } from 'react-router-dom'
 import {
   Layout,
@@ -63,7 +64,7 @@ export default function AdministradorPage({ me, initials, onVoltarHub }) {
     >
       {active === 'dashboard' && <PainelAdministrativo onNavigate={navegar} />}
       {active === 'editais' && <AdminEditaisPage />}
-      {active === 'projetos' && <MonitoramentoPage secao="projetos_cadastrados" />}
+      {active === 'projetos' && <AdminProjetosPage />}
       {active === 'bolsas' && <MonitoramentoPage secao="bolsas_ativas" />}
       {active === 'inscricoes' && <MonitoramentoPage secao="inscricoes_ativas" />}
       {active === 'usuarios' && <UsuariosPage />}

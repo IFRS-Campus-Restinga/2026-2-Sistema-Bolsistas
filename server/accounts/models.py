@@ -43,6 +43,8 @@ class Aluno(models.Model):
         blank=True,
         default="",
     )
+    # Período (semestre) do curso em que o aluno está; aparece junto do curso.
+    periodo = models.PositiveSmallIntegerField(null=True, blank=True)
     cpf = models.CharField(
         max_length=11,
         null=True,

@@ -9,6 +9,7 @@ import {
   Tabs,
   useComprovanteDesligamento,
   useToast,
+  Termo,
 } from '../components'
 import { formatarData } from '../utils/dataHora'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
@@ -172,7 +173,13 @@ export default function MovimentacoesBolsistasPage() {
     <>
       <PageHeader
         title="Movimentações"
-        description="Entradas e saídas de bolsistas na área. Você só precisa tomar ciência; inclui vínculos diretos."
+        description={
+          <>
+            Entradas e saídas de bolsistas na área. Você só precisa{' '}
+            <Termo id="ciencia">tomar ciência</Termo>; inclui{' '}
+            <Termo id="vinculoDireto">vínculos diretos</Termo>.
+          </>
+        }
       />
       {erro && <Alert tone="error">{erro}</Alert>}
 

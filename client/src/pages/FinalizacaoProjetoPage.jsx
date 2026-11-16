@@ -19,6 +19,7 @@ import {
   useConfirm,
   useToast,
   useVisualizador,
+  Termo,
 } from '../components'
 import { distintosDecrescentes, TODOS } from '../utils/filtros'
 import { formatarData, formatarDataHora } from '../utils/dataHora'
@@ -270,7 +271,14 @@ export default function FinalizacaoProjetoPage() {
     <>
       <PageHeader
         title="Finalização"
-        description="Solicite o relatório final, emita o parecer e faça a finalização da bolsa. A coordenação de área é notificada para tomar ciência."
+        description={
+          <>
+            Solicite o <Termo id="relatorioFinal">relatório final</Termo>, emita o{' '}
+            <Termo id="parecer">parecer</Termo> e faça a <Termo id="finalizacao">finalização</Termo>{' '}
+            da bolsa. A coordenação de área é notificada para{' '}
+            <Termo id="ciencia">tomar ciência</Termo>.
+          </>
+        }
       />
       {erro && <Alert tone="error">{erro}</Alert>}
       {editais.length > 1 && (
@@ -299,6 +307,11 @@ export default function FinalizacaoProjetoPage() {
           icon={<IconFlag />}
           title={
             aba === 'andamento' ? 'Nenhuma bolsa em andamento' : 'Nenhuma bolsa finalizada ainda'
+          }
+          description={
+            aba === 'andamento'
+              ? 'As bolsas com bolsistas aparecem aqui para solicitar o relatório final e finalizar.'
+              : 'As bolsas que você finalizar ficam registradas aqui.'
           }
         />
       ) : (

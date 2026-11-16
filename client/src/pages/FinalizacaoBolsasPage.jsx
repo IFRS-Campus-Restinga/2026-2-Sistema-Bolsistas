@@ -10,6 +10,7 @@ import {
   StatusPill,
   Tabs,
   useToast,
+  Termo,
 } from '../components'
 import { formatarData } from '../utils/dataHora'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
@@ -192,7 +193,12 @@ export default function FinalizacaoBolsasPage() {
     <>
       <PageHeader
         title="Finalização de bolsas"
-        description="Os coordenadores de projeto fazem a finalização. Aqui você toma ciência e acompanha o andamento."
+        description={
+          <>
+            Os coordenadores de projeto fazem a <Termo id="finalizacao">finalização</Termo>. Aqui
+            você <Termo id="ciencia">toma ciência</Termo> e acompanha o andamento.
+          </>
+        }
       />
       {erro && <Alert tone="error">{erro}</Alert>}
 

@@ -15,6 +15,7 @@ import {
   Prazo,
   SectionTitle,
   StatCard,
+  Termo,
 } from '../components'
 import { formatarData } from '../utils/dataHora'
 
@@ -50,7 +51,14 @@ export default function InicioAreaPage({ areaLabel, onNav }) {
   }, [tentativa])
 
   const cabecalho = (
-    <PageHeader title="Visão geral da área" description={`${areaLabel} e bolsas indissociáveis.`} />
+    <PageHeader
+      title="Visão geral da área"
+      description={
+        <>
+          {areaLabel} e bolsas <Termo id="indissociavel">indissociáveis</Termo>.
+        </>
+      }
+    />
   )
 
   if (erro) {

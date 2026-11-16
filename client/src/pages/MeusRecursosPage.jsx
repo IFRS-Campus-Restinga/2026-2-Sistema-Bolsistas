@@ -23,6 +23,7 @@ import {
   TextArea,
   Timeline,
   useToast,
+  Termo,
 } from '../components'
 import { baixarComprovanteRecurso } from '../utils/comprovante'
 import { formatarDataHora } from '../utils/dataHora'
@@ -177,7 +178,12 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
     <>
       <PageHeader
         title="Meus recursos"
-        description="Conteste o indeferimento de uma inscrição dentro do prazo do edital por meio de um recurso."
+        description={
+          <>
+            Conteste o <Termo id="indeferimento">indeferimento</Termo> de uma inscrição dentro do
+            prazo do edital por meio de um <Termo id="recurso">recurso</Termo>.
+          </>
+        }
       />
       {erro && <Alert tone="error">{erro}</Alert>}
       {!recursos && !erro ? (

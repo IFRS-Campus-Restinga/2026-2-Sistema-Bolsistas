@@ -18,6 +18,7 @@ import {
   StatCard,
   StatusPill,
   useToast,
+  Termo,
 } from '../components'
 import { formatarData, formatarDataHora } from '../utils/dataHora'
 import { formatarMoeda } from '../utils/formatarMoeda'
@@ -124,7 +125,13 @@ export default function FrequenciasPage() {
     <>
       <PageHeader
         title="Frequências e pagamentos"
-        description="A avaliação do mês define a frequência e o pagamento. Lance até o dia-limite do edital; cada lançamento emite um comprovante."
+        description={
+          <>
+            A avaliação do mês define a frequência e o pagamento. Lance até o{' '}
+            <Termo id="diaLimite">dia-limite</Termo> do edital; cada lançamento emite um
+            comprovante.
+          </>
+        }
         action={
           <>
             <Button variant="ghost" size="sm" onClick={exportar} loading={exportando}>
@@ -188,7 +195,11 @@ export default function FrequenciasPage() {
       {!linhas && !erro ? (
         <Carregando texto="Carregando frequências..." />
       ) : lista.length === 0 ? (
-        <EmptyState icon={<IconCalendarCheck />} title="Nenhum bolsista ativo neste mês" />
+        <EmptyState
+          icon={<IconCalendarCheck />}
+          title="Nenhum bolsista ativo neste mês"
+          description="Os bolsistas aparecem a partir do mês de início do vínculo. Escolha outro mês acima."
+        />
       ) : (
         <div className="flex flex-col gap-2">
           {lista.map((linha) => (

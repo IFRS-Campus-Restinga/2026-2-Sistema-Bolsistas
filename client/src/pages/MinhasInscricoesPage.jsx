@@ -168,7 +168,14 @@ export default function MinhasInscricoesPage({ onNav, onRecurso }) {
       ) : lista.length === 0 ? (
         <EmptyState
           icon={<IconClipboardCheck />}
-          title={aba === 'ativas' ? 'Nenhuma inscrição em andamento' : 'Nada por aqui'}
+          title={
+            aba === 'ativas' ? 'Nenhuma inscrição em andamento' : 'Nenhuma inscrição encerrada'
+          }
+          description={
+            aba === 'ativas'
+              ? 'Escolha uma bolsa com inscrições abertas para se candidatar.'
+              : 'Inscrições canceladas ou indeferidas sem recurso aparecem aqui.'
+          }
           action={
             aba === 'ativas' && (
               <Button variant="primary" onClick={() => onNav('bolsas')}>

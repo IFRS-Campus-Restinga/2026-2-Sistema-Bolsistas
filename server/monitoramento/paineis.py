@@ -260,6 +260,7 @@ def painel_do_aluno(usuario, hoje=None):
 
     return {
         "curso": perfil.curso if perfil else "",
+        "periodo": perfil.periodo if perfil else None,
         "bolsas_abertas": _bolsas_disponiveis_qs().count(),
         "inscricoes": inscricoes.count(),
         "convites_pendentes": ConviteVinculoDireto.objects.filter(

@@ -17,6 +17,7 @@ import {
   StatCard,
   StatusPill,
 } from '../components'
+import { cursoComPeriodo } from '../utils/cursoPeriodo'
 import { formatarData } from '../utils/dataHora'
 import { formatarMoeda } from '../utils/formatarMoeda'
 
@@ -143,7 +144,10 @@ export default function InicioAlunoPage({ nome, onNav }) {
 
   return (
     <>
-      <PageHeader title={titulo} description={painel.curso || undefined} />
+      <PageHeader
+        title={titulo}
+        description={cursoComPeriodo(painel.curso, painel.periodo) || undefined}
+      />
       {painel.termo_pendente && (
         <Banner
           tone="warning"

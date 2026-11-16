@@ -15,6 +15,9 @@ FORMATO_CONTA = r"^\d+(?:-[0-9Xx])?$"
 class DadosBancariosSerializer(serializers.ModelSerializer):
     matricula = serializers.CharField(max_length=11, write_only=True)
     curso = serializers.CharField(max_length=150, write_only=True)
+    periodo = serializers.IntegerField(
+        min_value=1, max_value=20, write_only=True, required=False, allow_null=True
+    )
     cpf = serializers.CharField(max_length=14, write_only=True)
     aluno_id = serializers.UUIDField(source="aluno.usuario_id", read_only=True)
     aluno_nome = serializers.CharField(source="aluno.usuario.nome", read_only=True)
@@ -30,6 +33,7 @@ class DadosBancariosSerializer(serializers.ModelSerializer):
             "aluno_nome",
             "matricula",
             "curso",
+            "periodo",
             "cpf",
             "banco",
             "agencia",
@@ -150,6 +154,7 @@ class DadosBancariosSerializer(serializers.ModelSerializer):
         dados = super().to_representation(instance)
         dados["matricula"] = instance.aluno.matricula or ""
         dados["curso"] = instance.aluno.curso
+        dados["periodo"] = instance.aluno.periodo
         dados["cpf"] = instance.aluno.cpf or ""
         return dados
 
@@ -157,8 +162,9 @@ class DadosBancariosSerializer(serializers.ModelSerializer):
         aluno = validated_data.pop("aluno")
         aluno.matricula = validated_data.pop("matricula")
         aluno.curso = validated_data.pop("curso")
+        aluno.periodo = validated_data.pop("periodo", aluno.periodo)
         aluno.cpf = validated_data.pop("cpf")
-        aluno.save(update_fields=["matricula", "curso", "cpf"])
+        aluno.save(update_fields=["matricula", "curso", "periodo", "cpf"])
 
         return DadosBancarios.objects.create(
             aluno=aluno,
@@ -166,11 +172,15 @@ class DadosBancariosSerializer(serializers.ModelSerializer):
         )
 
     def update(self, instance, validated_data):
-        aluno = instance.aluno
+        # A view passa o perfil do usuário em `aluno`; usa o mesmo objeto para a resposta
+        # não sair com os valores antigos.
+        aluno = validated_data.pop("aluno", instance.aluno)
+        instance.aluno = aluno
         aluno.matricula = validated_data.pop("matricula")
         aluno.curso = validated_data.pop("curso")
+        aluno.periodo = validated_data.pop("periodo", aluno.periodo)
         aluno.cpf = validated_data.pop("cpf")
-        aluno.save(update_fields=["matricula", "curso", "cpf"])
+        aluno.save(update_fields=["matricula", "curso", "periodo", "cpf"])
 
         novo_comprovante = validated_data.get("comprovante")
         nome_anterior = None

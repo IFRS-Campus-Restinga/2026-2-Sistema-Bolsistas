@@ -89,6 +89,19 @@ class MeusDadosBancariosTests(APITestCase):
         self.assertEqual(response.data["curso"], "Engenharia de Software")
         self.assertEqual(response.data["cpf"], "52998224725")
 
+    def test_periodo_do_curso_e_opcional_e_validado(self):
+        """#548: o período aparece junto do curso; é opcional e vai de 1 a 20."""
+        sem_periodo = self.client.put(self.url, self.dados_validos(), format="multipart")
+        invalido = self.client.put(self.url, self.dados_validos(periodo="0"), format="multipart")
+        com_periodo = self.client.put(self.url, self.dados_validos(periodo="4"), format="multipart")
+
+        self.assertEqual(sem_periodo.status_code, 201)
+        self.assertEqual(invalido.status_code, 400)
+        self.assertEqual(com_periodo.status_code, 200, com_periodo.data)
+        self.assertEqual(com_periodo.data["periodo"], 4)
+        self.aluno.refresh_from_db()
+        self.assertEqual(self.aluno.periodo, 4)
+
     def test_edicao_atualiza_o_mesmo_cadastro(self):
         self.client.put(
             self.url,

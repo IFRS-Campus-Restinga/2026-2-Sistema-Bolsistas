@@ -12,6 +12,7 @@ import {
   StatusPill,
   useConfirm,
   useToast,
+  Termo,
 } from '../components'
 import { documentosParaViewer } from '../utils/documentos'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
@@ -146,7 +147,12 @@ export default function ConvitesPage() {
     <>
       <PageHeader
         title="Convites"
-        description="Coordenadores podem convidar você diretamente para uma bolsa, sem processo seletivo (vínculo direto)."
+        description={
+          <>
+            Coordenadores podem convidar você diretamente para uma bolsa, sem processo seletivo (
+            <Termo id="vinculoDireto">vínculo direto</Termo>).
+          </>
+        }
       />
       {erro && <Alert tone="error">{erro}</Alert>}
       {!convites && !erro ? (
