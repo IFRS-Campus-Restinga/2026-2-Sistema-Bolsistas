@@ -24,3 +24,24 @@ def registrar_log(
         entidade_id=str(entidade_id) if entidade_id else "",
         descricao=descricao,
     )
+
+
+def justificativa_obrigatoria(request):
+    """Texto da justificativa de uma ação corretiva; 400 se vier vazio."""
+    from rest_framework.exceptions import ValidationError
+
+    justificativa = str(request.data.get("justificativa") or "").strip()
+    if not justificativa:
+        raise ValidationError({"justificativa": ["Informe a justificativa da intervenção."]})
+    return justificativa
+
+
+def registrar_intervencao(*, usuario, entidade, entidade_id, descricao, justificativa):
+    """Ação corretiva do administrador: fica na auditoria como Intervenção, com a justificativa."""
+    return registrar_log(
+        usuario=usuario,
+        acao=AcaoAuditoria.INTERVENCAO,
+        entidade=entidade,
+        entidade_id=entidade_id,
+        descricao=f"{descricao} Justificativa: {justificativa}",
+    )

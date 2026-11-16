@@ -8,9 +8,18 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import Usuario
-from accounts.permissions import IsAluno, IsCoordenadorArea, IsCoordenadorProjeto
+from accounts.permissions import (
+    IsAdministrador,
+    IsAluno,
+    IsCoordenadorArea,
+    IsCoordenadorProjeto,
+)
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria, LogAuditoria
-from auditoria.services import registrar_log
+from auditoria.services import (
+    justificativa_obrigatoria,
+    registrar_intervencao,
+    registrar_log,
+)
 from bolsistas.models import StatusVinculo
 from bolsistas.regras import motivo_bloqueio_finalizacao, pendencias_do_coordenador
 from notificacoes.services import (
@@ -52,14 +61,14 @@ class BolsaListCreateView(generics.ListCreateAPIView):
     def get_permissions(self):
         if self.request.method == "POST":
             return [IsAuthenticated(), IsCoordenadorProjeto()]
-        return [IsAuthenticated(), (IsCoordenadorProjeto | IsCoordenadorArea)()]
+        return [IsAuthenticated(), (IsCoordenadorProjeto | IsCoordenadorArea | IsAdministrador)()]
 
     def get_queryset(self):
         user = self.request.user
         queryset = com_contagem_de_inscricoes(
             Bolsa.objects.select_related(
                 "projeto__coordenador_projeto__usuario", "edital"
-            ).prefetch_related("etapas")
+            ).prefetch_related("etapas", "vinculos__aluno")
         )
 
         if user.role == Usuario.Role.COORDENADOR_PROJETO:
@@ -68,6 +77,9 @@ class BolsaListCreateView(generics.ListCreateAPIView):
         if user.role == Usuario.Role.COORDENADOR_AREA:
             perfil = user.perfil_coordenador_area
             return queryset.filter(tipo__in=[perfil.tipo_area, TipoBolsa.INDISSOCIAVEL])
+
+        if user.role == Usuario.Role.ADMINISTRADOR:
+            return queryset
 
         return queryset.none()
 
@@ -489,3 +501,47 @@ class HistoricoDecisoesView(APIView):
                 }
             )
         return Response(historico)
+
+
+class CancelarBolsaAdministradorView(APIView):
+    """Ação corretiva: o administrador cancela a bolsa, com justificativa. Não cancela bolsa
+    com bolsista ativo ou aguardando o termo (o desligamento vem antes)."""
+
+    permission_classes = [IsAuthenticated, IsAdministrador]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        bolsa = get_object_or_404(
+            Bolsa.objects.select_for_update().select_related("projeto"), pk=pk
+        )
+        if bolsa.status in STATUS_BLOQUEIAM_CANCELAMENTO:
+            raise ValidationError(
+                {"detail": f'Uma bolsa "{bolsa.get_status_display()}" não pode mais ser cancelada.'}
+            )
+        if bolsa.vinculos.filter(
+            status__in=[StatusVinculo.ATIVO, StatusVinculo.AGUARDANDO_TERMO]
+        ).exists():
+            raise ValidationError(
+                {
+                    "detail": "A bolsa tem bolsistas vinculados. Eles precisam ser desligados "
+                    "antes do cancelamento."
+                }
+            )
+        justificativa = justificativa_obrigatoria(request)
+
+        bolsa.status = StatusBolsa.CANCELADA
+        bolsa.justificativa_decisao = justificativa
+        bolsa.save(update_fields=["status", "justificativa_decisao"])
+
+        registrar_intervencao(
+            usuario=request.user,
+            entidade=EntidadeAuditoria.BOLSA,
+            entidade_id=bolsa.pk,
+            descricao=f'Bolsa do projeto "{bolsa.projeto.titulo}" cancelada pelo administrador.',
+            justificativa=justificativa,
+        )
+        Notificacao.para(coordenador_do_projeto(bolsa)).erro().titulo("Bolsa cancelada").mensagem(
+            f'O administrador cancelou a bolsa do projeto "{bolsa.projeto.titulo}". '
+            f"Justificativa: {justificativa}"
+        ).destino(Destino.PROJETO_PROJETOS).enviar()
+        return Response(BolsaSerializer(bolsa, context={"request": request}).data)

@@ -6,6 +6,7 @@ from .views import (
     BolsaDisponivelDetailView,
     BolsaListCreateView,
     BolsasDisponiveisView,
+    CancelarBolsaAdministradorView,
     CancelarBolsaView,
     CienciaFinalizacaoView,
     EtapaAvaliacaoDetailView,
@@ -40,4 +41,9 @@ urlpatterns = [
         name="etapa-detalhe",
     ),
     path("<int:pk>/cancelar/", CancelarBolsaView.as_view(), name="cancelar"),
+    path(
+        "<int:pk>/cancelar-admin/",
+        CancelarBolsaAdministradorView.as_view(),
+        name="cancelar-admin",
+    ),
 ]

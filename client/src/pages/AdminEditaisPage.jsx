@@ -25,6 +25,7 @@ export default function AdminEditaisPage() {
   const [aba, setAba] = useState('todos')
   const [mostrarArquivados, setMostrarArquivados] = useState(false)
   const [aberto, setAberto] = useState(null)
+  const [versao, setVersao] = useState(0)
 
   useEffect(() => {
     let ativo = true
@@ -48,7 +49,7 @@ export default function AdminEditaisPage() {
     return () => {
       ativo = false
     }
-  }, [])
+  }, [versao])
 
   const visiveis = editais.filter(
     (edital) => (mostrarArquivados || edital.status !== 'ARQUIVADO') && ABAS[aba](edital)
@@ -111,7 +112,16 @@ export default function AdminEditaisPage() {
         emptyMessage={editais.length ? 'Nenhum edital nesta aba.' : 'Nenhum edital cadastrado.'}
       />
 
-      {aberto && <EditalAdminDrawer edital={aberto} onFechar={() => setAberto(null)} />}
+      {aberto && (
+        <EditalAdminDrawer
+          edital={aberto}
+          onFechar={() => setAberto(null)}
+          onAtualizado={(atualizado) => {
+            setAberto(atualizado)
+            setVersao((n) => n + 1)
+          }}
+        />
+      )}
     </>
   )
 }

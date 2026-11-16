@@ -54,6 +54,8 @@ class BolsaSerializer(serializers.ModelSerializer):
         source="edital.link_documento_oficial", read_only=True
     )
     projeto_titulo = serializers.CharField(source="projeto.titulo", read_only=True)
+    # Bolsistas da bolsa (painel do administrador).
+    bolsistas = serializers.SerializerMethodField()
     coordenador_projeto_nome = serializers.CharField(
         source="projeto.coordenador_projeto.usuario.nome", read_only=True
     )
@@ -80,6 +82,7 @@ class BolsaSerializer(serializers.ModelSerializer):
             "id",
             "projeto",
             "projeto_titulo",
+            "bolsistas",
             "coordenador_projeto_nome",
             "edital",
             "edital_nome",
@@ -126,6 +129,12 @@ class BolsaSerializer(serializers.ModelSerializer):
             "data_decisao",
             "justificativa_decisao",
             "coordenador_area",
+        ]
+
+    def get_bolsistas(self, bolsa):
+        return [
+            {"id": vinculo.id, "aluno_nome": vinculo.aluno.nome, "status": vinculo.status}
+            for vinculo in bolsa.vinculos.all()
         ]
 
     # Na lista vêm anotados (com_contagem_de_inscricoes); fora dela, conta direto.

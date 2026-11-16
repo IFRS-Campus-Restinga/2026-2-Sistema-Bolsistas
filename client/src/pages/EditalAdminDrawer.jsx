@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react'
 import { editaisFetch } from '../api'
 import {
   Alert,
+  Button,
   Carregando,
   Cronograma,
   Drawer,
   KeyValue,
   StatusPill,
   Timeline,
+  useConfirm,
+  useToast,
 } from '../components'
 import { formatarData, formatarDataHora } from '../utils/dataHora'
 import { formatarMoeda } from '../utils/formatarMoeda'
@@ -63,9 +66,68 @@ function ValoresMatrix({ valores }) {
 
 /**
  * Painel do edital na visão do administrador: cronograma, datas, valores e o histórico de
- * alterações de prazo. As ações corretivas (reabrir, arquivar) entram com a US97.
+ * alterações de prazo, com as ações corretivas da US97 (encerrar, arquivar e reabrir).
  */
-export default function EditalAdminDrawer({ edital, onFechar }) {
+export default function EditalAdminDrawer({ edital, onFechar, onAtualizado }) {
+  const confirmar = useConfirm()
+  const toast = useToast()
+
+  async function acao(caminho, corpo, mensagem) {
+    const response = await editaisFetch(`/${edital.id}/${caminho}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo ?? {}),
+    })
+    const dados = await response.json().catch(() => null)
+    if (!response.ok) throw new Error(mensagemDeErro(dados, 'Não foi possível concluir a ação.'))
+    toast({ message: mensagem, tone: 'success' })
+    onAtualizado?.(dados)
+  }
+
+  const encerrar = () =>
+    confirmar({
+      title: 'Encerrar edital',
+      message:
+        'Ação corretiva: o edital deixa de aceitar inscrições e alterações. Só é possível sem bolsas em andamento.',
+      confirmLabel: 'Encerrar',
+      tone: 'danger',
+      requireReason: true,
+      onConfirm: (justificativa) => acao('encerrar', { justificativa }, 'Edital encerrado.'),
+    })
+  const reabrir = () =>
+    confirmar({
+      title: 'Reabrir edital',
+      message: 'Ação corretiva: o edital volta a ficar em vigor. Fica registrado na auditoria.',
+      confirmLabel: 'Reabrir',
+      requireReason: true,
+      onConfirm: (justificativa) => acao('reabrir', { justificativa }, 'Edital reaberto.'),
+    })
+  const arquivar = () =>
+    confirmar({
+      title: 'Arquivar edital',
+      message: 'O edital sai das listas e só aparece ao marcar "Mostrar arquivados".',
+      confirmLabel: 'Arquivar',
+      onConfirm: () => acao('arquivar', null, 'Edital arquivado.'),
+    })
+
+  const acoes =
+    edital.status === 'EM_VIGOR' ? (
+      <Button variant="danger" onClick={encerrar}>
+        Encerrar edital
+      </Button>
+    ) : edital.status === 'ENCERRADO' ? (
+      <>
+        <Button onClick={arquivar}>Arquivar</Button>
+        <Button variant="primary" onClick={reabrir}>
+          Reabrir
+        </Button>
+      </>
+    ) : edital.status === 'ARQUIVADO' ? (
+      <Button variant="primary" onClick={reabrir}>
+        Reabrir
+      </Button>
+    ) : null
+
   const [valores, setValores] = useState(null)
   const [historico, setHistorico] = useState([])
   const [erro, setErro] = useState('')
@@ -102,6 +164,7 @@ export default function EditalAdminDrawer({ edital, onFechar }) {
       title={edital.nome}
       subtitle={<span className="font-mono">{edital.ano_codigo}</span>}
       onClose={onFechar}
+      footer={acoes}
     >
       <div className="flex flex-col gap-6 p-5">
         <div>

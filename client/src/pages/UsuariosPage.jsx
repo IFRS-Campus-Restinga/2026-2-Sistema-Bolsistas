@@ -12,7 +12,11 @@ import {
   DataTable,
   PageHeader,
   IconPlus,
+  Avatar,
+  Hint,
+  Tabs,
 } from '../components'
+import { iniciais } from '../utils/iniciais'
 import { useConfirm } from '../components/useConfirm'
 import { useToast } from '../components/useToast'
 import { useAuth } from '../contexts/useAuth'
@@ -53,6 +57,12 @@ export default function UsuariosPage({ filtroStatus = null }) {
   const confirm = useConfirm()
   const toast = useToast()
   const { me } = useAuth()
+  const [aba, setAba] = useState('usuarios')
+  const [busca, setBusca] = useState('')
+  const [perfil, setPerfil] = useState('')
+  const [status, setStatus] = useState(
+    filtroStatus === null ? '' : filtroStatus ? 'ativos' : 'inativos'
+  )
   // usuários
   const [usuarios, setUsuarios] = useState([])
   const [carregandoUsuarios, setCarregandoUsuarios] = useState(true)
@@ -249,39 +259,56 @@ export default function UsuariosPage({ filtroStatus = null }) {
     })
   }
 
-  const usuariosFiltrados = usuarios.filter((usuario) => {
-    if (filtroStatus === null) return true
-    return usuario.is_active === filtroStatus
-  })
+  const termo = busca.trim().toLocaleLowerCase('pt-BR')
+  const usuariosFiltrados = usuarios.filter(
+    (usuario) =>
+      (!termo ||
+        `${usuario.nome ?? ''} ${usuario.email ?? ''}`
+          .toLocaleLowerCase('pt-BR')
+          .includes(termo)) &&
+      (!perfil || usuario.role === perfil) &&
+      (!status || (status === 'ativos') === usuario.is_active)
+  )
+  const filtrando = Boolean(busca || perfil || status)
 
-  const rowsUsuarios = usuariosFiltrados.map((usuario) => [
-    usuario.nome || '—',
-    usuario.email || '—',
-    <span key="role">
-      {ROLE_LABEL[usuario.role] || usuario.role}
-      {usuario.tipo_area && (
-        <span className="ml-1 text-2xs text-gray-400">({tipoAreaLabel(usuario.tipo_area)})</span>
-      )}
-    </span>,
-    <StatusBadge key="status" ativo={usuario.is_active} />,
-    <AcoesCell
-      key="acoes"
-      acoes={[
-        ...(usuario.role === 'COORDENADOR_AREA'
-          ? [{ label: 'Editar', onClick: () => abrirModalUsuario(usuario) }]
-          : []),
-        ...(usuario.id !== me?.id
-          ? [
-              {
-                label: usuario.is_active ? 'Desativar' : 'Ativar',
-                variant: usuario.is_active ? 'danger' : 'accent',
-                onClick: () => alternarStatus(usuario),
-              },
-            ]
-          : []),
-      ]}
-    />,
-  ])
+  const rowsUsuarios = usuariosFiltrados.map((usuario) => {
+    const voce = usuario.id === me?.id
+    return [
+      <span key="usuario" className="flex items-center gap-2.5">
+        <Avatar initials={iniciais(usuario.nome || usuario.email)} size={28} />
+        <span>
+          <span className="block font-medium text-gray-900">
+            {usuario.nome || '—'}
+            {voce && <span className="ml-1.5 text-xs font-normal text-gray-400">(você)</span>}
+          </span>
+          <span className="text-xs text-gray-500">{usuario.email || '—'}</span>
+        </span>
+      </span>,
+      <span key="perfil">
+        {ROLE_LABEL[usuario.role] || usuario.role}
+        {usuario.tipo_area && (
+          <span className="text-gray-400"> · {tipoAreaLabel(usuario.tipo_area)}</span>
+        )}
+      </span>,
+      <StatusBadge key="status" ativo={usuario.is_active} />,
+      <div key="acoes" className="flex justify-end gap-2">
+        {usuario.role === 'COORDENADOR_AREA' && (
+          <Button size="sm" variant="ghost" onClick={() => abrirModalUsuario(usuario)}>
+            Editar área
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant={usuario.is_active ? 'outline' : 'primary'}
+          disabled={voce}
+          title={voce ? 'Você não pode desativar a própria conta.' : undefined}
+          onClick={() => alternarStatus(usuario)}
+        >
+          {usuario.is_active ? 'Desativar' : 'Ativar'}
+        </Button>
+      </div>,
+    ]
+  })
 
   const rowsEmails = emails.map((entrada) => [
     entrada.email,
@@ -297,49 +324,89 @@ export default function UsuariosPage({ filtroStatus = null }) {
 
   return (
     <>
-      <div className="flex flex-col gap-10">
-        {/* ── Usuários ── */}
-        <section>
-          <PageHeader
-            title="Usuários"
-            description="Contas sincronizadas com o HUB. Ative, desative e defina e-mails de coordenação de área."
-          />
-          {erroUsuarios && <p className="text-base text-red-600">{erroUsuarios}</p>}
+      <PageHeader
+        title="Usuários"
+        description="Contas sincronizadas com o HUB. Ative, desative e defina e-mails de coordenação de área."
+        action={
+          aba === 'emails' && (
+            <Button variant="primary" onClick={abrirModalNovoEmail}>
+              <IconPlus size={14} /> Adicionar e-mail
+            </Button>
+          )
+        }
+      />
+      <Tabs
+        value={aba}
+        onChange={setAba}
+        tabs={[
+          { id: 'usuarios', label: 'Usuários', count: usuarios.length },
+          { id: 'emails', label: 'E-mails de coordenação de área', count: emails.length },
+        ]}
+      />
+
+      {aba === 'usuarios' ? (
+        <>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <TextInput
+              className="w-72!"
+              placeholder="Buscar por nome ou e-mail"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+            />
+            <Select className="w-52!" value={perfil} onChange={(e) => setPerfil(e.target.value)}>
+              <option value="">Todos os perfis</option>
+              {Object.entries(ROLE_LABEL).map(([valor, rotulo]) => (
+                <option key={valor} value={valor}>
+                  {rotulo}
+                </option>
+              ))}
+            </Select>
+            <Select className="w-40!" value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">Qualquer status</option>
+              <option value="ativos">Ativos</option>
+              <option value="inativos">Inativos</option>
+            </Select>
+            {filtrando && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setBusca('')
+                  setPerfil('')
+                  setStatus('')
+                }}
+              >
+                Limpar
+              </Button>
+            )}
+          </div>
+          {erroUsuarios && <Alert tone="error">{erroUsuarios}</Alert>}
           {!erroUsuarios && (
             <DataTable
-              columns={['Nome', 'E-mail', 'Grupo / Perfil', 'Status', 'Ações']}
+              columns={['Usuário', 'Perfil', 'Status', '']}
               rows={rowsUsuarios}
               loading={carregandoUsuarios}
-              emptyMessage="Nenhum usuário encontrado."
+              emptyMessage="Nenhum usuário encontrado com esses filtros."
             />
           )}
-        </section>
-
-        {/* ── E-mails de Coordenadores de Área ── */}
-        <section>
-          <PageHeader
-            title="E-mails de Coordenadores de Área"
-            action={
-              <Button variant="primary" onClick={abrirModalNovoEmail}>
-                <IconPlus size={14} /> Adicionar
-              </Button>
-            }
-          />
-          <p className="-mt-4 mb-4 text-xs text-gray-400">
-            Servidores cujo e-mail estiver nesta lista serão reconhecidos como Coordenadores de Área
-            ao fazer login.
-          </p>
-          {erroEmails && <p className="text-base text-red-600">{erroEmails}</p>}
+        </>
+      ) : (
+        <>
+          <Hint>
+            Quem fizer login pelo HUB com um destes e-mails recebe o perfil de Coordenador de Área
+            da área indicada.
+          </Hint>
+          {erroEmails && <Alert tone="error">{erroEmails}</Alert>}
           {!erroEmails && (
             <DataTable
-              columns={['E-mail', 'Tipo de Área', 'Ações']}
+              columns={['E-mail', 'Área', '']}
               rows={rowsEmails}
               loading={carregandoEmails}
               emptyMessage="Nenhum e-mail cadastrado."
             />
           )}
-        </section>
-      </div>
+        </>
+      )}
 
       {/* ── Modal editar usuário ── */}
       {modalUsuarioAberto && usuarioSelecionado && (

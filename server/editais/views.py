@@ -10,7 +10,11 @@ from rest_framework.views import APIView
 from accounts.models import Usuario
 from accounts.permissions import IsAdministrador, IsCoordenadorArea, IsCoordenadorProjeto
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria
-from auditoria.services import registrar_log
+from auditoria.services import (
+    justificativa_obrigatoria,
+    registrar_intervencao,
+    registrar_log,
+)
 from bolsas.models import EditalValorBolsa, StatusBolsa, TipoBolsa
 
 from .models import AlteracaoCronograma, Edital
@@ -131,7 +135,9 @@ class PublicarEditalView(APIView):
 
 
 class EncerrarEditalView(APIView):
-    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+    """A área encerra o edital; o administrador também pode, como ação corretiva justificada."""
+
+    permission_classes = [IsAuthenticated, IsCoordenadorArea | IsAdministrador]
 
     @transaction.atomic
     def post(self, request, pk):
@@ -139,6 +145,8 @@ class EncerrarEditalView(APIView):
             Edital.objects.select_for_update(),
             pk=pk,
         )
+        administrador = request.user.role == Usuario.Role.ADMINISTRADOR
+        justificativa = justificativa_obrigatoria(request) if administrador else ""
 
         if edital.status != Edital.Status.EM_VIGOR:
             raise ValidationError({"detail": "Somente editais em vigor podem ser encerrados."})
@@ -154,14 +162,70 @@ class EncerrarEditalView(APIView):
         edital.status = Edital.Status.ENCERRADO
         edital.save(update_fields=["status"])
 
+        if administrador:
+            registrar_intervencao(
+                usuario=request.user,
+                entidade=EntidadeAuditoria.EDITAL,
+                entidade_id=edital.pk,
+                descricao=f'Edital "{edital.nome}" encerrado pelo administrador.',
+                justificativa=justificativa,
+            )
+        else:
+            registrar_log(
+                usuario=request.user,
+                acao=AcaoAuditoria.ENCERRAMENTO,
+                entidade=EntidadeAuditoria.EDITAL,
+                entidade_id=edital.pk,
+                descricao=f'Edital "{edital.nome}" encerrado.',
+            )
+
+        return Response(EditalSerializer(edital).data)
+
+
+class ArquivarEditalView(APIView):
+    """Tira o edital encerrado das listas (aparece só em "Mostrar arquivados")."""
+
+    permission_classes = [IsAuthenticated, IsAdministrador]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        edital = get_object_or_404(Edital.objects.select_for_update(), pk=pk)
+        if edital.status != Edital.Status.ENCERRADO:
+            raise ValidationError({"detail": "Somente editais encerrados podem ser arquivados."})
+        edital.status = Edital.Status.ARQUIVADO
+        edital.save(update_fields=["status"])
         registrar_log(
             usuario=request.user,
-            acao=AcaoAuditoria.ENCERRAMENTO,
+            acao=AcaoAuditoria.ATUALIZACAO,
             entidade=EntidadeAuditoria.EDITAL,
             entidade_id=edital.pk,
-            descricao=f'Edital "{edital.nome}" encerrado.',
+            descricao=f'Edital "{edital.nome}" arquivado.',
         )
+        return Response(EditalSerializer(edital).data)
 
+
+class ReabrirEditalView(APIView):
+    """Ação corretiva: o edital encerrado (ou arquivado) volta a ficar em vigor."""
+
+    permission_classes = [IsAuthenticated, IsAdministrador]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        edital = get_object_or_404(Edital.objects.select_for_update(), pk=pk)
+        if edital.status not in (Edital.Status.ENCERRADO, Edital.Status.ARQUIVADO):
+            raise ValidationError(
+                {"detail": "Somente editais encerrados ou arquivados podem ser reabertos."}
+            )
+        justificativa = justificativa_obrigatoria(request)
+        edital.status = Edital.Status.EM_VIGOR
+        edital.save(update_fields=["status"])
+        registrar_intervencao(
+            usuario=request.user,
+            entidade=EntidadeAuditoria.EDITAL,
+            entidade_id=edital.pk,
+            descricao=f'Edital "{edital.nome}" reaberto pelo administrador.',
+            justificativa=justificativa,
+        )
         return Response(EditalSerializer(edital).data)
 
 

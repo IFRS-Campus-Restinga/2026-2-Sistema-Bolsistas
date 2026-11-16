@@ -15,11 +15,14 @@ class AcaoAuditoria(models.TextChoices):
     DESATIVACAO = "DESATIVACAO", "Desativação"
     VINCULO = "VINCULO", "Vínculo"
     DESISTENCIA = "DESISTENCIA", "Desistência"
+    # Ação corretiva do administrador sobre dados de outro perfil, sempre justificada.
+    INTERVENCAO = "INTERVENCAO", "Intervenção"
 
 
 class EntidadeAuditoria(models.TextChoices):
     EDITAL = "EDITAL", "Edital"
     BOLSA = "BOLSA", "Bolsa"
+    INSCRICAO = "INSCRICAO", "Inscrição"
     SELECAO = "SELECAO", "Seleção"
     USUARIO = "USUARIO", "Usuário"
     COORDENADOR_AREA = "COORDENADOR_AREA", "Coordenador de Área"

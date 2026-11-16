@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import AdminBolsasPage from './AdminBolsasPage'
+import AdminInscricoesPage from './AdminInscricoesPage'
 import AdminProjetosPage from './AdminProjetosPage'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -12,7 +14,6 @@ import {
   IconUserCog,
 } from '../components'
 import UsuariosPage from './UsuariosPage'
-import MonitoramentoPage from './MonitoramentoPage'
 import PainelAdministrativo from './PainelAdministrativo'
 import AuditoriaPage from './AuditoriaPage'
 import AdminEditaisPage from './AdminEditaisPage'
@@ -65,8 +66,8 @@ export default function AdministradorPage({ me, initials, onVoltarHub }) {
       {active === 'dashboard' && <PainelAdministrativo onNavigate={navegar} />}
       {active === 'editais' && <AdminEditaisPage />}
       {active === 'projetos' && <AdminProjetosPage />}
-      {active === 'bolsas' && <MonitoramentoPage secao="bolsas_ativas" />}
-      {active === 'inscricoes' && <MonitoramentoPage secao="inscricoes_ativas" />}
+      {active === 'bolsas' && <AdminBolsasPage />}
+      {active === 'inscricoes' && <AdminInscricoesPage />}
       {active === 'usuarios' && <UsuariosPage />}
       {active === 'auditoria' && <AuditoriaPage />}
     </Layout>

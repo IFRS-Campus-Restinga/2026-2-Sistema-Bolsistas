@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    ArquivarEditalView,
     CronogramaConsolidadoView,
     EditalCronogramaUpdateView,
     EditalDetailView,
@@ -8,6 +9,7 @@ from .views import (
     EncerrarEditalView,
     HistoricoCronogramaView,
     PublicarEditalView,
+    ReabrirEditalView,
     ValoresBolsaEditalView,
 )
 
@@ -25,5 +27,7 @@ urlpatterns = [
     path("<int:pk>/", EditalDetailView.as_view(), name="detalhe"),
     path("<int:pk>/publicar/", PublicarEditalView.as_view(), name="publicar"),
     path("<int:pk>/encerrar/", EncerrarEditalView.as_view(), name="encerrar"),
+    path("<int:pk>/arquivar/", ArquivarEditalView.as_view(), name="arquivar"),
+    path("<int:pk>/reabrir/", ReabrirEditalView.as_view(), name="reabrir"),
     path("<int:pk>/valores-bolsa/", ValoresBolsaEditalView.as_view(), name="valores-bolsa"),
 ]

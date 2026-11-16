@@ -278,6 +278,39 @@ class CandidatoDetalheSerializer(CandidatoSerializer):
         read_only_fields = fields
 
 
+class InscricaoAdministradorSerializer(CandidatoDetalheSerializer):
+    """Inscrição vista pelo administrador (só consulta e ação corretiva)."""
+
+    bolsa_id = serializers.IntegerField(source="bolsa.id", read_only=True)
+    projeto_titulo = serializers.CharField(source="bolsa.projeto.titulo", read_only=True)
+    coordenador_nome = serializers.CharField(
+        source="bolsa.projeto.coordenador_projeto.usuario.nome", read_only=True
+    )
+    bolsa_modalidade = serializers.CharField(source="bolsa.modalidade", read_only=True)
+    bolsa_carga_horaria_semanal = serializers.IntegerField(
+        source="bolsa.carga_horaria_semanal", read_only=True
+    )
+    edital_ano_codigo = serializers.CharField(source="bolsa.edital.ano_codigo", read_only=True)
+    motivo_bloqueio_reversao = serializers.SerializerMethodField()
+
+    class Meta(CandidatoDetalheSerializer.Meta):
+        fields = CandidatoDetalheSerializer.Meta.fields + [
+            "bolsa_id",
+            "projeto_titulo",
+            "coordenador_nome",
+            "bolsa_modalidade",
+            "bolsa_carga_horaria_semanal",
+            "edital_ano_codigo",
+            "motivo_bloqueio_reversao",
+        ]
+        read_only_fields = fields
+
+    def get_motivo_bloqueio_reversao(self, inscricao):
+        from .views import motivo_bloqueio_reversao
+
+        return motivo_bloqueio_reversao(inscricao)
+
+
 class IndeferimentoSerializer(serializers.Serializer):
     justificativa = serializers.CharField(allow_blank=False, max_length=5000, trim_whitespace=True)
 

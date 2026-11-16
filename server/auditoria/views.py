@@ -67,6 +67,10 @@ def _logs_filtrados(request):
         logs = logs.filter(acao=acao)
     if entidade:
         logs = logs.filter(entidade=entidade)
+    # Histórico de um registro (ex.: o painel de uma bolsa): entidade + id.
+    entidade_id = request.query_params.get("entidade_id", "").strip()
+    if entidade_id:
+        logs = logs.filter(entidade_id=entidade_id)
     if usuario:
         logs = logs.filter(Q(usuario_nome__icontains=usuario) | Q(usuario_email__icontains=usuario))
     if descricao:

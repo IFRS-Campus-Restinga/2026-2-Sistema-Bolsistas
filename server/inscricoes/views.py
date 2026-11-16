@@ -10,7 +10,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import Usuario
-from accounts.permissions import IsAluno, IsCoordenadorProjeto
+from accounts.permissions import IsAdministrador, IsAluno, IsCoordenadorProjeto
+from auditoria.models import EntidadeAuditoria
+from auditoria.services import justificativa_obrigatoria, registrar_intervencao
 from bolsas.models import Bolsa, StatusBolsa
 from bolsas.serializers import BolsaSerializer
 from editais.models import Edital
@@ -40,6 +42,7 @@ from .serializers import (
     DocumentoSerializer,
     EnvioRecursoSerializer,
     IndeferimentoSerializer,
+    InscricaoAdministradorSerializer,
     InscricaoSerializer,
     JulgamentoRecursoSerializer,
     RecursoSerializer,
@@ -415,12 +418,14 @@ class ComprovanteRecursoView(APIView):
 
 
 class DocumentoArquivoView(APIView):
-    permission_classes = [IsAuthenticated, IsAluno | IsCoordenadorProjeto]
+    permission_classes = [IsAuthenticated, IsAluno | IsCoordenadorProjeto | IsAdministrador]
 
     def get(self, request, pk):
         documentos = Documento.objects.all()
         if request.user.role == Usuario.Role.ALUNO:
             documentos = documentos.filter(inscricao__aluno=request.user)
+        elif request.user.role == Usuario.Role.ADMINISTRADOR:
+            documentos = documentos.filter(inscricao__data_envio__isnull=False)
         else:
             documentos = documentos.filter(inscricao__in=_candidatos_do_coordenador(request.user))
         documento = get_object_or_404(documentos, pk=pk)
@@ -670,3 +675,96 @@ class BolsaInscricaoDetailView(APIView):
             aluno=request.user,
         )
         return Response(BolsaSerializer(inscricao.bolsa, context={"request": request}).data)
+
+
+def motivo_bloqueio_reversao(inscricao):
+    """Por que a decisão de homologação não pode mais ser revertida (vazio quando pode)."""
+    if inscricao.status not in (StatusInscricao.HOMOLOGADA, StatusInscricao.INDEFERIDA):
+        return "Só a decisão de inscrições homologadas ou indeferidas pode ser revertida."
+    if inscricao.bolsa.status not in (StatusBolsa.ABERTA, StatusBolsa.EM_SELECAO):
+        return "A bolsa não está mais em seleção."
+    if hasattr(inscricao.bolsa, "publicacao_resultado"):
+        return "O resultado da seleção desta bolsa já foi publicado."
+    if hasattr(inscricao, "indicacao_bolsista"):
+        return "O candidato já foi indicado como bolsista."
+    if inscricao.recursos.filter(status=StatusRecurso.PENDENTE).exists():
+        return "Há um recurso pendente: ele precisa ser julgado pelo coordenador do projeto."
+    return ""
+
+
+class ReverterDecisaoInscricaoView(APIView):
+    """Ação corretiva: a inscrição volta para pendente e o coordenador analisa de novo."""
+
+    permission_classes = [IsAuthenticated, IsAdministrador]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        inscricao = get_object_or_404(
+            Inscricao.objects.select_for_update().select_related(
+                "aluno", "bolsa__projeto__coordenador_projeto__usuario"
+            ),
+            pk=pk,
+        )
+        motivo = motivo_bloqueio_reversao(inscricao)
+        if motivo:
+            raise ValidationError({"detail": motivo})
+        justificativa = justificativa_obrigatoria(request)
+
+        anterior = inscricao.get_status_display().lower()
+        inscricao.status = StatusInscricao.PENDENTE
+        inscricao.justificativa_indeferimento = ""
+        inscricao.responsavel_decisao = None
+        inscricao.data_decisao = None
+        inscricao.save(
+            update_fields=[
+                "status",
+                "justificativa_indeferimento",
+                "responsavel_decisao",
+                "data_decisao",
+            ]
+        )
+
+        projeto = inscricao.bolsa.projeto
+        registrar_intervencao(
+            usuario=request.user,
+            entidade=EntidadeAuditoria.INSCRICAO,
+            entidade_id=inscricao.pk,
+            descricao=(
+                f"Decisão de homologação ({anterior}) da inscrição de {inscricao.aluno.nome} no "
+                f'projeto "{projeto.titulo}" revertida pelo administrador.'
+            ),
+            justificativa=justificativa,
+        )
+        Notificacao.para(projeto.coordenador_projeto.usuario).aviso().titulo(
+            "Homologação revertida"
+        ).mensagem(
+            f"O administrador reverteu a decisão sobre a inscrição de {inscricao.aluno.nome} "
+            f'no projeto "{projeto.titulo}". Analise novamente. Justificativa: {justificativa}'
+        ).destino(Destino.PROJETO_SELECAO).enviar()
+        Notificacao.para(inscricao.aluno).info().titulo("Inscrição em nova análise").mensagem(
+            f'Sua inscrição no projeto "{projeto.titulo}" voltou para análise do coordenador.'
+        ).destino(Destino.ALUNO_INSCRICOES).enviar()
+        return Response({"id": inscricao.pk, "status": inscricao.status})
+
+
+class InscricoesAdministradorView(generics.ListAPIView):
+    """Todas as inscrições enviadas, para o painel do administrador."""
+
+    permission_classes = [IsAuthenticated, IsAdministrador]
+    serializer_class = InscricaoAdministradorSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return (
+            Inscricao.objects.filter(data_envio__isnull=False)
+            .exclude(status=StatusInscricao.RASCUNHO)
+            .select_related(
+                "aluno__perfil_aluno",
+                "bolsa__projeto__coordenador_projeto__usuario",
+                "bolsa__edital",
+                "bolsa__publicacao_resultado",
+                "indicacao_bolsista",
+            )
+            .prefetch_related("documentos", "recursos")
+            .order_by("-data_envio")
+        )
