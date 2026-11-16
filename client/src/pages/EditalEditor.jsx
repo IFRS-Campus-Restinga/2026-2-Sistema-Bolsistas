@@ -16,6 +16,7 @@ import {
   Timeline,
   useConfirm,
 } from '../components'
+import { useAuth } from '../contexts/useAuth'
 import { MODALIDADE_LABEL } from '../utils/bolsa'
 import { formatarData, formatarDataHora } from '../utils/dataHora'
 import { formatarMoeda } from '../utils/formatarMoeda'
@@ -44,9 +45,11 @@ const CAMPOS = [
   ...CRONOGRAMA.map(([campo]) => campo),
 ]
 
-function formularioVazio() {
+/** Edital novo: o ano do código vem da data do servidor (`hoje` do whoami). */
+function formularioVazio(hoje) {
   const vazio = Object.fromEntries(CAMPOS.map((campo) => [campo, '']))
-  return { ...vazio, ano_codigo: `${new Date().getFullYear()}-`, dia_limite_frequencia: 5 }
+  const ano = hoje ? `${hoje.slice(0, 4)}-` : ''
+  return { ...vazio, ano_codigo: ano, dia_limite_frequencia: 5 }
 }
 
 /** Ano-código: 4 dígitos, hífen e 3 dígitos (ex.: 2026-014). */
@@ -69,7 +72,6 @@ function erroDoValor(item, valor) {
   if (valor === '') return ''
   const numero = Number(String(valor).replace(',', '.'))
   if (Number.isNaN(numero) || numero <= 0) return 'Valor inválido.'
-  if (numero > Number(item.valor_maximo)) return `Máximo ${formatarMoeda(item.valor_maximo)}.`
   return ''
 }
 
@@ -85,7 +87,8 @@ function ErroDoCampo({ erros }) {
 export default function EditalEditor({ editalId, onVoltar }) {
   const confirmar = useConfirm()
   const [edital, setEdital] = useState(null)
-  const [form, setForm] = useState(formularioVazio)
+  const { me } = useAuth()
+  const [form, setForm] = useState(() => formularioVazio(me?.hoje))
   const [catalogo, setCatalogo] = useState([])
   const [valores, setValores] = useState({})
   const [valoresIniciais, setValoresIniciais] = useState({})
@@ -96,6 +99,23 @@ export default function EditalEditor({ editalId, onVoltar }) {
   const [errosCampos, setErrosCampos] = useState({})
   const [salvo, setSalvo] = useState(false)
   const [id, setId] = useState(editalId)
+
+  useEffect(() => {
+    if (id) return undefined
+    let ativo = true
+    editaisFetch('/catalogo-bolsas/')
+      .then((res) => (res.ok ? res.json() : []))
+      .then((lista) => {
+        if (!ativo || !Array.isArray(lista)) return
+        setCatalogo(lista)
+        setValores(valoresDoCatalogo(lista))
+        setValoresIniciais(valoresDoCatalogo(lista))
+      })
+      .catch(() => {})
+    return () => {
+      ativo = false
+    }
+  }, [id])
 
   useEffect(() => {
     if (!id) return undefined
@@ -200,7 +220,7 @@ export default function EditalEditor({ editalId, onVoltar }) {
       await salvarValores(dados)
       setEdital(dados)
       if (!id) {
-        // O edital novo continua aberto: os valores dependem do catálogo do edital salvo.
+        // O edital novo continua aberto, agora com o id (valores e histórico).
         setId(dados.id)
       } else {
         const rHistorico = await editaisFetch(`/historico-cronograma/?edital=${id}`)
@@ -385,10 +405,8 @@ export default function EditalEditor({ editalId, onVoltar }) {
               title="Valores das bolsas"
               description="Defina o valor mensal de cada combinação de modalidade e carga horária. Deixe em branco o que não será ofertado."
             />
-            {!id ? (
-              <p className="text-sm text-gray-500">
-                Salve o rascunho para definir os valores das bolsas.
-              </p>
+            {catalogo.length === 0 ? (
+              <Carregando texto="Carregando combinações..." />
             ) : (
               <>
                 <div className="overflow-hidden rounded-lg border border-gray-200">
@@ -432,7 +450,7 @@ export default function EditalEditor({ editalId, onVoltar }) {
                                     placeholder={item ? 'Não ofertada' : 'Fora do catálogo'}
                                     title={
                                       item
-                                        ? `Máximo institucional: ${formatarMoeda(item.valor_maximo)}`
+                                        ? `Referência institucional: ${formatarMoeda(item.valor_maximo)}`
                                         : undefined
                                     }
                                     value={valor}

@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     ArquivarEditalView,
+    CatalogoBolsasView,
     CronogramaConsolidadoView,
     EditalCronogramaUpdateView,
     EditalDetailView,
@@ -18,6 +19,7 @@ app_name = "editais"
 urlpatterns = [
     path("", EditalListCreateView.as_view(), name="lista-criacao"),
     path("cronograma/", CronogramaConsolidadoView.as_view(), name="cronograma-consolidado"),
+    path("catalogo-bolsas/", CatalogoBolsasView.as_view(), name="catalogo-bolsas"),
     path(
         "historico-cronograma/",
         HistoricoCronogramaView.as_view(),

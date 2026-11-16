@@ -25,6 +25,7 @@ from .serializers import (
     CronogramaEditalSerializer,
     EditalSerializer,
     ValoresBolsaEditalSerializer,
+    representar_catalogo,
     representar_valores_bolsa,
     validar_cronograma,
 )
@@ -372,3 +373,12 @@ class ValoresBolsaEditalView(APIView):
         )
 
         return Response(representar_valores_bolsa(edital))
+
+
+class CatalogoBolsasView(APIView):
+    """Combinações de modalidade e carga horária, para a matriz do edital novo (US95)."""
+
+    permission_classes = [IsAuthenticated, IsCoordenadorArea | IsAdministrador]
+
+    def get(self, request):
+        return Response(representar_catalogo())

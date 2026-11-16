@@ -276,15 +276,27 @@ class ValoresBolsaEditalSerializer(serializers.Serializer):
                 erros.append(f"A combinação {tipo} foi informada mais de uma vez.")
                 continue
             vistos.add(tipo.id)
-            if item["valor_mensal"] > tipo.valor_maximo:
-                erros.append(
-                    f"O valor de {tipo} não pode passar do máximo institucional "
-                    f"(R$ {tipo.valor_maximo})."
-                )
+            # US95: qualquer valor positivo; o do catálogo é só referência.
             item["tipo"] = tipo
         if erros:
             raise serializers.ValidationError(erros)
         return valores
+
+
+def representar_catalogo():
+    """As 9 combinações, sem valores: a matriz do edital novo (US95)."""
+    return [
+        {
+            "tipo_bolsa_modalidade": tipo.id,
+            "modalidade": tipo.modalidade,
+            "modalidade_display": tipo.get_modalidade_display(),
+            "carga_horaria_semanal": tipo.carga_horaria_semanal,
+            "valor_maximo": f"{tipo.valor_maximo:.2f}",
+            "disponivel": False,
+            "valor_mensal": None,
+        }
+        for tipo in TipoBolsaModalidade.objects.all()
+    ]
 
 
 def representar_valores_bolsa(edital):

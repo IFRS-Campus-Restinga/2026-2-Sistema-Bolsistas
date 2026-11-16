@@ -679,7 +679,7 @@ class ValoresBolsaEditalAPITests(APITestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 7)
+        self.assertEqual(len(response.data), 9)
         self.assertFalse(any(item["disponivel"] for item in response.data))
         bat = next(item for item in response.data if item["modalidade"] == "BAT")
         self.assertEqual(bat["carga_horaria_semanal"], 16)
@@ -716,11 +716,20 @@ class ValoresBolsaEditalAPITests(APITestCase):
             ).exists()
         )
 
-    def test_valor_acima_do_maximo_institucional(self):
+    def test_valor_e_livre_e_o_catalogo_e_so_referencia(self):
+        """US95: qualquer valor positivo, inclusive acima da referência do catálogo."""
         response = self.salvar((self.bict_12, "600.00"))
+        zero = self.salvar((self.bict_12, "0"))
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertFalse(EditalValorBolsa.objects.exists())
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(zero.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_catalogo_para_o_edital_novo_tem_as_nove_combinacoes(self):
+        response = self.client.get(reverse("editais:catalogo-bolsas"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 9)
+        self.assertFalse(any(item["disponivel"] for item in response.data))
 
     def test_alterar_valor_atualiza_bolsas_vigentes(self):
         self.salvar((self.bict_12, "500.00"))
