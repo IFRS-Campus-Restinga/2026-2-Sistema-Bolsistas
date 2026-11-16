@@ -107,7 +107,8 @@ export default function InicioAreaPage({ areaLabel, onNav }) {
           onClick={() => onNav('frequencias')}
         />
         <StatCard
-          label="Pagamentos a autorizar"
+          label="Lançamentos a autorizar"
+          detail="fora do prazo"
           value={painel.pagamentos_a_autorizar}
           icon={<IconCalendarCheck />}
           color="orange"

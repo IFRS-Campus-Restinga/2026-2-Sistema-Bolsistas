@@ -102,5 +102,14 @@ class Migration(migrations.Migration):
                 name="uniq_frequencia_vigente_por_vinculo_e_mes",
             ),
         ),
+        migrations.AlterModelOptions(
+            name="frequencia",
+            options={
+                "default_manager_name": "objects",
+                "ordering": ["-mes_referencia", "vinculo__aluno__nome"],
+                "verbose_name": "frequência",
+                "verbose_name_plural": "frequências",
+            },
+        ),
         migrations.RunPython(converter_lancamentos, migrations.RunPython.noop),
     ]

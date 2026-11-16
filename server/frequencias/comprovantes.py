@@ -16,21 +16,23 @@ def _data_hora(momento):
     return f"{timezone.localtime(momento):%d/%m/%Y às %H:%M}"
 
 
-def declaracao(frequencia):
+def declaracao_texto(vinculo, mes, registrada):
     """Texto que o coordenador do projeto aceita ao confirmar o lançamento."""
-    vinculo = frequencia.vinculo
     aluno = vinculo.aluno.nome
-    mes = f"{frequencia.mes_referencia:%m/%Y}"
-    if frequencia.registrada:
+    if registrada:
         return (
             "Declaro, como coordenador(a) do projeto, que as informações acima são verdadeiras e "
             f"autorizo, sob minha responsabilidade, o pagamento da bolsa de {aluno} referente a "
-            f"{mes}, no valor de {_moeda(vinculo.bolsa.valor_mensal)}."
+            f"{mes:%m/%Y}, no valor de {_moeda(vinculo.bolsa.valor_mensal)}."
         )
     return (
         "Declaro, como coordenador(a) do projeto, que as informações acima são verdadeiras e estou "
-        f"ciente de que {aluno} não receberá o pagamento da bolsa referente a {mes}."
+        f"ciente de que {aluno} não receberá o pagamento da bolsa referente a {mes:%m/%Y}."
     )
+
+
+def declaracao(frequencia):
+    return declaracao_texto(frequencia.vinculo, frequencia.mes_referencia, frequencia.registrada)
 
 
 def situacao_do_prazo(frequencia):
@@ -43,7 +45,10 @@ def situacao_do_prazo(frequencia):
             f"Fora do prazo, autorizada por {frequencia.autorizacao_area_por.nome} em "
             f"{_data_hora(frequencia.autorizacao_area_em)}"
         )
-    return "Fora do prazo, aguardando autorização da coordenação de área"
+    if frequencia.status_pagamento == StatusPagamento.PENDENTE:
+        return "Fora do prazo, aguardando autorização da coordenação de área"
+    # Lançamentos de antes da autorização da área: só ficaram marcados como fora do prazo.
+    return "Fora do prazo"
 
 
 def _selo(frequencia):

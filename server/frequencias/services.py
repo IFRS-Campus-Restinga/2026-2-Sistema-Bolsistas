@@ -10,7 +10,7 @@ from bolsistas.models import SituacaoRelatorio, StatusVinculo, VinculoBolsista
 from bolsistas.regras import relatorio_do_vinculo
 from editais.models import Edital
 
-from .comprovantes import situacao_do_prazo
+from .comprovantes import declaracao_texto, situacao_do_prazo
 from .models import Frequencia, SolicitacaoFrequencia
 from .regras import (
     SituacaoNaArea,
@@ -18,6 +18,7 @@ from .regras import (
     meses_do_vinculo,
     motivo_bloqueio_lancamento,
     prazo_do_mes,
+    prazo_vencido,
     situacao_na_area,
     status_do_mes,
 )
@@ -274,6 +275,12 @@ def mes_do_coordenador(vinculo, mes, frequencia, solicitacao, hoje=None):
         "pendente": frequencia_pendente(vinculo, mes, frequencia, hoje),
         "frequencia": FrequenciaSerializer(frequencia).data if frequencia else None,
         "solicitada_em": solicitacao.criada_em if solicitacao else None,
+        "bolsa": _bolsa_resumida(vinculo.bolsa),
+        "fora_do_prazo": prazo_vencido(vinculo.bolsa.edital, mes, hoje),
+        "declaracoes": {
+            "cumprida": declaracao_texto(vinculo, mes, True),
+            "nao_cumprida": declaracao_texto(vinculo, mes, False),
+        },
         "pode_lancar": not motivo,
         "motivo_bloqueio": motivo,
     }

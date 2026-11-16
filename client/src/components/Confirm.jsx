@@ -3,7 +3,7 @@ import { ConfirmContext } from './useConfirm'
 import { Alert } from './Alert'
 import { Modal } from './Modal'
 import { Button } from './Button'
-import { FormActions } from './FormField'
+import { FormActions, FormField, TextArea } from './FormField'
 
 /**
  * Provider para diálogo de confirmação.
@@ -11,15 +11,18 @@ import { FormActions } from './FormField'
  *
  * Se `onConfirm` for assíncrono, o diálogo fica aberto com o botão em
  * carregamento até a ação terminar; se ela lançar erro, a mensagem aparece
- * dentro do diálogo.
+ * dentro do diálogo. Com `requireReason`, pede um motivo obrigatório, que chega ao
+ * `onConfirm(motivo)`.
  */
 export function ConfirmProvider({ children }) {
   const [opts, setOpts] = useState(null)
   const [executando, setExecutando] = useState(false)
   const [erro, setErro] = useState('')
+  const [motivo, setMotivo] = useState('')
 
   const confirm = (o) => {
     setErro('')
+    setMotivo('')
     setOpts(o)
   }
 
@@ -31,7 +34,7 @@ export function ConfirmProvider({ children }) {
     setExecutando(true)
     setErro('')
     try {
-      await opts.onConfirm()
+      await opts.onConfirm(opts.requireReason ? motivo.trim() : undefined)
       setOpts(null)
     } catch (e) {
       setErro(e?.message || 'Não foi possível concluir a ação.')
@@ -52,6 +55,17 @@ export function ConfirmProvider({ children }) {
       {opts && (
         <Modal title={opts.title} onClose={fechar} width={400}>
           <p className="mb-5 text-sm text-gray-600">{opts.message}</p>
+          {opts.requireReason && (
+            <FormField label="Motivo">
+              <TextArea
+                rows={3}
+                maxLength={5000}
+                value={motivo}
+                disabled={executando}
+                onChange={(e) => setMotivo(e.target.value)}
+              />
+            </FormField>
+          )}
           {erro && <Alert tone="error">{erro}</Alert>}
           <FormActions>
             <Button
@@ -64,6 +78,7 @@ export function ConfirmProvider({ children }) {
             <Button
               variant={toneVariant[opts.tone ?? 'primary']}
               onClick={executar}
+              disabled={opts.requireReason && !motivo.trim()}
               loading={executando}
             >
               {opts.confirmLabel}

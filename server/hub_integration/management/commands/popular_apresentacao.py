@@ -561,41 +561,61 @@ class Command(BaseCommand):
         return termo
 
     def frequencias(
-        self, vinculo, meses, negar=None, fora_do_prazo=None, nao_registrada=None, ultimo=1
+        self, vinculo, meses, nao_registrada=None, aguardando_area=None, reaberto=None, ultimo=1
     ):
-        """Frequência dos meses fechados, do mais antigo até `ultimo` meses atrás; o do mês
-        passado (1) fica com o pagamento pendente."""
+        """Avaliação mensal por checklist, do mais antigo até `ultimo` meses atrás.
+
+        `nao_registrada`: mês com critério não atendido (pagamento não autorizado).
+        `aguardando_area`: mês lançado fora do prazo, aguardando a coordenação de área.
+        `reaberto`: mês com um lançamento anulado pela área antes do vigente.
+        """
         coordenador = vinculo.bolsa.projeto.coordenador_projeto.usuario
         area = vinculo.bolsa.coordenador_area.usuario
         for atras in range(meses, ultimo - 1, -1):
-            registrada = atras != nao_registrada
-            negado = atras == negar or not registrada
-            pendente = atras == 1
-            frequencia = Frequencia.objects.create(
-                vinculo=vinculo,
-                mes_referencia=self.mes(atras),
-                registrada=registrada,
-                observacoes="" if registrada else "O bolsista não compareceu às atividades.",
-                lancada_por=coordenador,
-                fora_do_prazo=atras == fora_do_prazo,
-                status_pagamento=(
-                    StatusPagamento.PENDENTE
-                    if pendente
-                    else StatusPagamento.NEGADO
-                    if negado
-                    else StatusPagamento.AUTORIZADO
-                ),
-                justificativa_pagamento=(
-                    ""
-                    if pendente or not negado
-                    else "Frequência não registrada no mês."
-                    if not registrada
-                    else "Relatório mensal de atividades não entregue."
-                ),
-                pagamento_decidido_por=None if pendente else area,
-                pagamento_decidido_em=None if pendente else self.momento(-30 * atras + 15),
+            if atras == reaberto:
+                anulado = self.lancamento(vinculo, coordenador, atras, registrada=False)
+                anulado.anulada_em = self.momento(-30 * atras + 12)
+                anulado.anulada_por = area
+                anulado.motivo_anulacao = "Critério de carga horária marcado por engano."
+                anulado.save()
+            self.lancamento(
+                vinculo,
+                coordenador,
+                atras,
+                registrada=atras != nao_registrada,
+                aguardando_area=atras == aguardando_area,
+                a_pedido=atras == reaberto,
             )
-            datar(frequencia, lancada_em=self.momento(-30 * atras + 8))
+
+    def lancamento(
+        self, vinculo, coordenador, atras, registrada=True, aguardando_area=False, a_pedido=False
+    ):
+        lancada_em = self.momento(-30 * atras + (25 if aguardando_area else 8))
+        frequencia = Frequencia(
+            vinculo=vinculo,
+            mes_referencia=self.mes(atras),
+            registrada=registrada,
+            criterio_atividades=True,
+            criterio_horas=registrada,
+            criterio_desempenho=True,
+            observacoes=(
+                "Participou das oficinas e entregou o relatório mensal."
+                if registrada
+                else "Não cumpriu a carga horária em duas semanas do mês, sem justificativa."
+            ),
+            lancada_por=coordenador,
+            fora_do_prazo=aguardando_area or a_pedido,
+            solicitada_pela_area=a_pedido,
+        )
+        if not aguardando_area:
+            frequencia.status_pagamento = (
+                StatusPagamento.AUTORIZADO if registrada else StatusPagamento.NEGADO
+            )
+            frequencia.justificativa_pagamento = "" if registrada else frequencia.observacoes
+            frequencia.pagamento_decidido_por = coordenador
+            frequencia.pagamento_decidido_em = lancada_em
+        frequencia.save()
+        return datar(frequencia, lancada_em=lancada_em)
 
     def relatorio(self, vinculo, situacao, justificativa=""):
         coordenador = vinculo.bolsa.projeto.coordenador_projeto.usuario
@@ -842,7 +862,7 @@ class Command(BaseCommand):
         mateus = self.indicar(inscricao_mateus, -150)
         for vinculo in (ana, mateus):
             self.termo(vinculo, "final")
-        self.frequencias(ana, 5, negar=3, fora_do_prazo=2)
+        self.frequencias(ana, 5, aguardando_area=1, reaberto=3)
         self.frequencias(mateus, 5, ultimo=2)
         self.relatorio(ana, SituacaoRelatorio.SOLICITADO)
         SolicitacaoFrequencia.objects.create(
