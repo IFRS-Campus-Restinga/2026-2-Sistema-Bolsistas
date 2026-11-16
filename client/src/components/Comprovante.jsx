@@ -92,12 +92,14 @@ export function Comprovante({ dados }) {
           </ul>
         </div>
       )}
-      {dados.observacao?.texto && (
-        <div className="border-t border-dashed border-gray-200 px-5 py-3">
-          <div className="mb-1 text-xs text-gray-500">{dados.observacao.titulo}</div>
-          <p className="text-[13px] text-gray-700">{dados.observacao.texto}</p>
-        </div>
-      )}
+      {[dados.observacao, ...(dados.observacoes ?? [])]
+        .filter((observacao) => observacao?.texto)
+        .map((observacao) => (
+          <div key={observacao.titulo} className="border-t border-dashed border-gray-200 px-5 py-3">
+            <div className="mb-1 text-xs text-gray-500">{observacao.titulo}</div>
+            <p className="text-[13px] whitespace-pre-line text-gray-700">{observacao.texto}</p>
+          </div>
+        ))}
       {dados.documentos?.length > 0 && (
         <div className="border-t border-dashed border-gray-200 px-5 py-3">
           <div className="mb-1.5 text-xs text-gray-500">Documentos anexados</div>

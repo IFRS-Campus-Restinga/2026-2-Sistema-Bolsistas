@@ -66,7 +66,13 @@ def _coordenador_area(usuario):
     cancelamentos = CancelamentoVaga.objects.filter(ciencia_area_em__isnull=True, **da_area)
     return {
         "solicitacoes": Bolsa.objects.filter(tipo__in=tipos, status=StatusBolsa.SOLICITADA).count(),
-        "movimentacoes": desligamentos.count() + cancelamentos.count(),
+        "movimentacoes": desligamentos.count()
+        + cancelamentos.count()
+        + ConviteVinculoDireto.objects.filter(
+            status=StatusConvite.APROVADO,
+            ciencia_area_em__isnull=True,
+            bolsa__coordenador_area__usuario=usuario,
+        ).count(),
         "finalizacao": Bolsa.objects.filter(
             tipo__in=tipos,
             status=StatusBolsa.ENCERRADA,

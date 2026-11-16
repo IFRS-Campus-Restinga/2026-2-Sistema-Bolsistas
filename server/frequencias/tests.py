@@ -381,7 +381,7 @@ class VisaoDaAreaTests(CenarioFrequencia):
         self.assertEqual(aba.cell(row=2, column=9).value, "Cumprida")
         self.assertEqual(aba.cell(row=2, column=10).value, "Autorizado")
 
-    def test_pendencias_agrupam_frequencias_e_relatorios_por_bolsa(self):
+    def test_pendencias_por_tipo_com_projeto_e_coordenador(self):
         self.edital.data_entrega_relatorios = timezone.localdate() - timedelta(days=1)
         self.edital.save()
 
@@ -389,13 +389,16 @@ class VisaoDaAreaTests(CenarioFrequencia):
         resposta = self.client.get(reverse("frequencias:pendencias-area"))
 
         self.assertEqual(resposta.status_code, 200)
-        self.assertEqual(len(resposta.data), 1)
-        grupo = resposta.data[0]
-        self.assertEqual(grupo["coordenador_projeto_nome"], "Coordenador")
-        meses_pendentes = {item["mes_referencia"] for item in grupo["frequencias"]}
+        self.assertEqual(
+            set(resposta.data), {"frequencias", "termos", "relatorios", "desligamentos"}
+        )
+        frequencias = resposta.data["frequencias"]
+        self.assertEqual(frequencias[0]["coordenador_projeto_nome"], "Coordenador")
+        meses_pendentes = {item["mes_referencia"] for item in frequencias}
         self.assertIn(f"{meses_atras(2):%Y-%m}", meses_pendentes)
         self.assertNotIn(f"{meses_atras(0):%Y-%m}", meses_pendentes)
-        self.assertEqual(grupo["relatorios"][0]["situacao"], "NAO_SOLICITADO")
+        self.assertEqual(resposta.data["relatorios"][0]["situacao"], "NAO_SOLICITADO")
+        self.assertIn("projeto_titulo", resposta.data["relatorios"][0])
 
 
 class ExportacaoEHistoricoTests(CenarioFrequencia):

@@ -54,6 +54,9 @@ class BolsaSerializer(serializers.ModelSerializer):
         source="edital.link_documento_oficial", read_only=True
     )
     projeto_titulo = serializers.CharField(source="projeto.titulo", read_only=True)
+    coordenador_projeto_nome = serializers.CharField(
+        source="projeto.coordenador_projeto.usuario.nome", read_only=True
+    )
     minha_inscricao_status = serializers.SerializerMethodField()
     pode_editar = serializers.SerializerMethodField()
     pode_editar_etapas = serializers.SerializerMethodField()
@@ -77,6 +80,7 @@ class BolsaSerializer(serializers.ModelSerializer):
             "id",
             "projeto",
             "projeto_titulo",
+            "coordenador_projeto_nome",
             "edital",
             "edital_nome",
             "edital_ano_codigo",

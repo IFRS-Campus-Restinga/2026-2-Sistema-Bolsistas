@@ -5,11 +5,14 @@ from .views import (
     BolsasParaFinalizarView,
     BolsistasDoCoordenadorView,
     CancelamentosRecentesAreaView,
+    CancelarMeuDesligamentoView,
     CancelarVagaView,
     CienciaCancelamentoVagaView,
     CienciaDesligamentoView,
+    CienciaVinculoDiretoView,
+    ComprovanteDesligamentoView,
+    ConfirmarDesligamentoView,
     DadosTermoAlunoView,
-    DecidirDesligamentoView,
     DesligamentosRecentesAreaView,
     LembreteTermoView,
     MeusPedidosDesligamentoView,
@@ -27,6 +30,7 @@ from .views import (
     TermoAssinadoDownloadView,
     TermoAssinadoView,
     TermoDownloadView,
+    VinculosDiretosAreaView,
 )
 
 app_name = "bolsistas"
@@ -75,9 +79,19 @@ urlpatterns = [
         name="desligamentos-pendentes",
     ),
     path(
-        "desligamentos/<int:pk>/decisao/",
-        DecidirDesligamentoView.as_view(),
-        name="decidir-desligamento",
+        "desligamentos/<int:pk>/confirmar/",
+        ConfirmarDesligamentoView.as_view(),
+        name="confirmar-desligamento",
+    ),
+    path(
+        "desligamentos/<int:pk>/cancelar/",
+        CancelarMeuDesligamentoView.as_view(),
+        name="cancelar-meu-desligamento",
+    ),
+    path(
+        "desligamentos/<int:pk>/comprovante.pdf",
+        ComprovanteDesligamentoView.as_view(),
+        name="comprovante-desligamento",
     ),
     path(
         "area/desligamentos/",
@@ -98,6 +112,16 @@ urlpatterns = [
         "area/cancelamentos/<int:pk>/ciencia/",
         CienciaCancelamentoVagaView.as_view(),
         name="ciencia-cancelamento",
+    ),
+    path(
+        "area/vinculos-diretos/",
+        VinculosDiretosAreaView.as_view(),
+        name="vinculos-diretos-area",
+    ),
+    path(
+        "area/vinculos-diretos/<int:pk>/ciencia/",
+        CienciaVinculoDiretoView.as_view(),
+        name="ciencia-vinculo-direto",
     ),
     path("bolsas/", BolsasParaFinalizarView.as_view(), name="bolsas-para-finalizar"),
     path(

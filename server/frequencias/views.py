@@ -42,7 +42,7 @@ from .services import (
     frequencias_indexadas,
     historico_do_aluno,
     mes_do_coordenador,
-    pendencias_da_area,
+    pendencias_por_tipo,
     planilha_da_area,
     planilha_de_acompanhamento,
     solicitacoes_abertas_indexadas,
@@ -479,7 +479,7 @@ class PendenciasAreaView(APIView):
     permission_classes = [IsAuthenticated, IsCoordenadorArea]
 
     def get(self, request):
-        return Response(pendencias_da_area(request.user))
+        return Response(pendencias_por_tipo(request.user))
 
 
 class SolicitarFrequenciaView(APIView):

@@ -26,6 +26,7 @@ class EntidadeAuditoria(models.TextChoices):
     DADOS_BANCARIOS = "DADOS_BANCARIOS", "Dados Bancários"
     RELATORIO_FINAL = "RELATORIO_FINAL", "Relatório Final"
     FREQUENCIA = "FREQUENCIA", "Frequência"
+    DESLIGAMENTO = "DESLIGAMENTO", "Desligamento"
 
 
 class LogAuditoria(models.Model):

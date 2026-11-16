@@ -6,7 +6,15 @@ from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
 from bolsas.models import StatusBolsa, TipoBolsa
-from bolsistas.models import SituacaoRelatorio, StatusVinculo, VinculoBolsista
+from bolsistas.comprovantes import protocolo_do_desligamento
+from bolsistas.models import (
+    OrigemDesligamento,
+    SituacaoRelatorio,
+    SolicitacaoDesligamento,
+    StatusSolicitacaoDesligamento,
+    StatusVinculo,
+    VinculoBolsista,
+)
 from bolsistas.regras import relatorio_do_vinculo
 from editais.models import Edital
 
@@ -204,6 +212,31 @@ def _relatorio_pendente(vinculo, hoje):
     }
 
 
+# Pedido de desligamento sem confirmação do coordenador há mais que isto vira pendência.
+DIAS_PARA_COBRAR_DESLIGAMENTO = 3
+
+
+def _desligamentos_parados(vinculos, hoje):
+    """Pedidos do bolsista aguardando o coordenador há mais de DIAS_PARA_COBRAR_DESLIGAMENTO."""
+    pedidos = SolicitacaoDesligamento.objects.filter(
+        vinculo__in=vinculos,
+        origem=OrigemDesligamento.ALUNO,
+        status=StatusSolicitacaoDesligamento.PENDENTE,
+    )
+    parados = {}
+    for pedido in pedidos:
+        dias = (hoje - timezone.localtime(pedido.solicitada_em).date()).days
+        if dias > DIAS_PARA_COBRAR_DESLIGAMENTO:
+            parados[pedido.vinculo_id] = {
+                "id": pedido.pk,
+                "protocolo": protocolo_do_desligamento(pedido),
+                "aluno_nome": next(v.aluno.nome for v in vinculos if v.id == pedido.vinculo_id),
+                "solicitada_em": pedido.solicitada_em,
+                "dias": dias,
+            }
+    return parados
+
+
 def pendencias_da_area(usuario, hoje=None):
     """Frequências e relatórios em atraso, agrupados por bolsa e coordenador (US58)."""
     hoje = hoje or timezone.localdate()
@@ -215,6 +248,7 @@ def pendencias_da_area(usuario, hoje=None):
     )
     frequencias = frequencias_indexadas(vinculos)
     solicitacoes = solicitacoes_abertas_indexadas(vinculos)
+    desligamentos = _desligamentos_parados(vinculos, hoje)
     grupos = {}
 
     for vinculo in vinculos:
@@ -225,7 +259,8 @@ def pendencias_da_area(usuario, hoje=None):
             if frequencia_pendente(vinculo, mes, frequencias.get((vinculo.id, mes)), hoje)
         ]
         relatorio = _relatorio_pendente(vinculo, hoje)
-        if not pendentes and relatorio is None:
+        desligamento = desligamentos.get(vinculo.id)
+        if not pendentes and relatorio is None and desligamento is None:
             continue
 
         grupo = grupos.setdefault(
@@ -238,6 +273,7 @@ def pendencias_da_area(usuario, hoje=None):
                 "tipo_display": bolsa.get_tipo_display(),
                 "frequencias": [],
                 "relatorios": [],
+                "desligamentos": [],
             },
         )
         for mes in pendentes:
@@ -254,8 +290,52 @@ def pendencias_da_area(usuario, hoje=None):
             )
         if relatorio:
             grupo["relatorios"].append(relatorio)
+        if desligamento:
+            grupo["desligamentos"].append(desligamento)
 
     return list(grupos.values())
+
+
+def pendencias_por_tipo(usuario, hoje=None):
+    """Pendências da área agrupadas por tipo, como na tela (CA4): frequências não lançadas,
+    termos de compromisso pendentes, relatórios finais atrasados e pedidos de desligamento
+    parados com o coordenador. Cada item traz o projeto e o coordenador."""
+    hoje = hoje or timezone.localdate()
+    tipos = {"frequencias": [], "termos": [], "relatorios": [], "desligamentos": []}
+    for grupo in pendencias_da_area(usuario, hoje):
+        projeto = {
+            "bolsa_id": grupo["bolsa_id"],
+            "projeto_titulo": grupo["projeto_titulo"],
+            "coordenador_projeto_nome": grupo["coordenador_projeto_nome"],
+        }
+        for tipo in ("frequencias", "relatorios", "desligamentos"):
+            tipos[tipo].extend({**item, **projeto} for item in grupo[tipo])
+
+    aguardando = (
+        vinculos_da_area(usuario)
+        .filter(status=StatusVinculo.AGUARDANDO_TERMO)
+        .exclude(bolsa__status=StatusBolsa.ENCERRADA)
+        .select_related("termo_compromisso")
+        .order_by("criado_em")
+    )
+    for vinculo in aguardando:
+        termo = getattr(vinculo, "termo_compromisso", None)
+        enviado = bool(termo and termo.aluno_assinou)
+        tipos["termos"].append(
+            {
+                "vinculo_id": vinculo.id,
+                "aluno_nome": vinculo.aluno.nome,
+                "bolsa_id": vinculo.bolsa_id,
+                "projeto_titulo": vinculo.bolsa.projeto.titulo,
+                "coordenador_projeto_nome": vinculo.bolsa.projeto.coordenador_projeto.usuario.nome,
+                "situacao": "A_REVISAR" if enviado else "NAO_ENVIADO",
+                "situacao_display": (
+                    "Enviado, aguardando o coordenador" if enviado else "Não enviado pelo bolsista"
+                ),
+                "desde": vinculo.criado_em,
+            }
+        )
+    return tipos
 
 
 def mes_do_coordenador(vinculo, mes, frequencia, solicitacao, hoje=None):

@@ -6,6 +6,7 @@ from django.utils import timezone
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
+from reportlab.lib.utils import simpleSplit
 from reportlab.pdfgen import canvas
 
 from .models import StatusInscricao, StatusRecurso
@@ -172,21 +173,52 @@ def pdf_de_comprovante(dados):
         limite = 46
         pdf.drawString(x, y - 5 * mm, valor if len(valor) <= limite else f"{valor[: limite - 1]}…")
 
-    # Documentos anexados.
-    y -= 16 * mm
-    pdf.setStrokeColor(CINZA_BORDA)
-    pdf.setDash(2, 2)
-    pdf.line(margem, y, margem + caixa_largura, y)
-    pdf.setDash()
-    y -= 7 * mm
-    pdf.setFont("Helvetica", 8.5)
-    pdf.setFillColor(CINZA_SUAVE)
-    pdf.drawString(margem + 5 * mm, y, "Documentos anexados")
-    pdf.setFont("Helvetica", 10)
-    pdf.setFillColor(CINZA_TEXTO)
-    for documento in dados["documentos"] or ["Nenhum documento anexado."]:
+    y -= 9 * mm
+
+    def secao(titulo):
+        nonlocal y
+        y -= 7 * mm
+        pdf.setStrokeColor(CINZA_BORDA)
+        pdf.setDash(2, 2)
+        pdf.line(margem, y, margem + caixa_largura, y)
+        pdf.setDash()
+        y -= 7 * mm
+        pdf.setFont("Helvetica", 8.5)
+        pdf.setFillColor(CINZA_SUAVE)
+        pdf.drawString(margem + 5 * mm, y, titulo)
+        pdf.setFont("Helvetica", 10)
+        pdf.setFillColor(CINZA_TEXTO)
+
+    def paragrafo(texto, fonte="Helvetica"):
+        nonlocal y
+        for linha in simpleSplit(texto, fonte, 10, caixa_largura - 10 * mm):
+            y -= 5 * mm
+            pdf.setFont(fonte, 10)
+            pdf.drawString(margem + 5 * mm, y, linha)
+
+    # Textos livres (motivo, observação do coordenador), quando houver.
+    for observacao in dados.get("observacoes", []):
+        secao(observacao["titulo"])
+        paragrafo(observacao["texto"])
+
+    # Documentos anexados (inscrição e recurso).
+    if "documentos" in dados:
+        secao("Documentos anexados")
+        for documento in dados["documentos"] or ["Nenhum documento anexado."]:
+            y -= 6 * mm
+            pdf.drawString(
+                margem + 5 * mm, y, f"•  {documento}" if dados["documentos"] else documento
+            )
+
+    # Declaração aceita pelo requerente.
+    declaracao = dados.get("declaracao")
+    if declaracao:
+        secao("Declaração")
+        paragrafo(f"“{declaracao['texto']}”", "Helvetica-Oblique")
         y -= 6 * mm
-        pdf.drawString(margem + 5 * mm, y, f"•  {documento}" if dados["documentos"] else documento)
+        pdf.setFont("Helvetica", 8.5)
+        pdf.setFillColor(CINZA_SUAVE)
+        pdf.drawString(margem + 5 * mm, y, f"Aceita por {declaracao['por']} em {declaracao['em']}")
 
     # Rodapé com a data de emissão.
     y -= 12 * mm

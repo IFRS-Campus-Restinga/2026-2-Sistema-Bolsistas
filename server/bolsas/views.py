@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Usuario
 from accounts.permissions import IsAluno, IsCoordenadorArea, IsCoordenadorProjeto
-from auditoria.models import AcaoAuditoria, EntidadeAuditoria
+from auditoria.models import AcaoAuditoria, EntidadeAuditoria, LogAuditoria
 from auditoria.services import registrar_log
 from bolsistas.models import StatusVinculo
 from bolsistas.regras import motivo_bloqueio_finalizacao, pendencias_do_coordenador
@@ -37,6 +37,10 @@ STATUS_BLOQUEIAM_CANCELAMENTO = [
 ]
 
 
+PREFIXO_JUSTIFICATIVA = "Justificativa: "
+ACOES_DE_DECISAO = [AcaoAuditoria.APROVACAO, AcaoAuditoria.REJEICAO]
+
+
 def _area_permitida(bolsa, usuario):
     perfil = getattr(usuario, "perfil_coordenador_area", None)
     return perfil is not None and bolsa.tipo in (perfil.tipo_area, TipoBolsa.INDISSOCIAVEL)
@@ -53,7 +57,9 @@ class BolsaListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         user = self.request.user
         queryset = com_contagem_de_inscricoes(
-            Bolsa.objects.select_related("projeto", "edital").prefetch_related("etapas")
+            Bolsa.objects.select_related(
+                "projeto__coordenador_projeto__usuario", "edital"
+            ).prefetch_related("etapas")
         )
 
         if user.role == Usuario.Role.COORDENADOR_PROJETO:
@@ -329,7 +335,10 @@ class RejeitarBolsaView(APIView):
             acao=AcaoAuditoria.REJEICAO,
             entidade=EntidadeAuditoria.BOLSA,
             entidade_id=bolsa.pk,
-            descricao=f'Bolsa do projeto "{bolsa.projeto.titulo}" rejeitada.',
+            descricao=(
+                f'Bolsa do projeto "{bolsa.projeto.titulo}" rejeitada. '
+                f"{PREFIXO_JUSTIFICATIVA}{justificativa}"
+            ),
         )
 
         Notificacao.para(coordenador_do_projeto(bolsa)).erro().titulo("Bolsa rejeitada").mensagem(
@@ -415,3 +424,68 @@ class EtapaAvaliacaoDetailView(_EtapasDaBolsaMixin, generics.RetrieveUpdateDestr
     def perform_destroy(self, instance):
         self.garantir_editavel()
         instance.delete()
+
+
+def _justificativa_do_log(log, bolsa):
+    """A rejeição grava a justificativa na descrição do log. Logs antigos não têm:
+    usa a da bolsa, que é a mesma enquanto não existir reanálise."""
+    if log.acao != AcaoAuditoria.REJEICAO:
+        return ""
+    if PREFIXO_JUSTIFICATIVA in log.descricao:
+        return log.descricao.split(PREFIXO_JUSTIFICATIVA, 1)[1].strip()
+    return bolsa.justificativa_decisao
+
+
+class HistoricoDecisoesView(APIView):
+    """Decisões (aprovação e rejeição) sobre as bolsas da área, lidas da auditoria.
+
+    A auditoria preserva cada decisão mesmo que a bolsa mude depois. Filtro opcional
+    por bolsa: ?bolsa=<id>.
+    """
+
+    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+
+    def get(self, request):
+        perfil = request.user.perfil_coordenador_area
+        bolsas = Bolsa.objects.select_related(
+            "projeto__coordenador_projeto__usuario", "edital"
+        ).filter(tipo__in=[perfil.tipo_area, TipoBolsa.INDISSOCIAVEL])
+
+        filtro = request.query_params.get("bolsa")
+        if filtro:
+            if not filtro.isdigit():
+                raise ValidationError({"bolsa": ["Informe o id numérico da bolsa."]})
+            bolsas = bolsas.filter(pk=int(filtro))
+
+        por_id = {str(bolsa.pk): bolsa for bolsa in bolsas}
+        logs = LogAuditoria.objects.filter(
+            entidade=EntidadeAuditoria.BOLSA,
+            acao__in=ACOES_DE_DECISAO,
+            entidade_id__in=list(por_id),
+            # Antes os desligamentos eram registrados como BOLSA; ficam de fora.
+        ).exclude(descricao__startswith="Pedido de desligamento")
+
+        historico = []
+        for log in logs:
+            bolsa = por_id[log.entidade_id]
+            historico.append(
+                {
+                    "id": log.pk,
+                    "acao": log.acao,
+                    "acao_display": log.get_acao_display(),
+                    "data_hora": log.data_hora,
+                    "usuario_nome": log.usuario_nome,
+                    "justificativa": _justificativa_do_log(log, bolsa),
+                    "bolsa": {
+                        "id": bolsa.pk,
+                        "projeto_titulo": bolsa.projeto.titulo,
+                        "coordenador_projeto_nome": bolsa.projeto.coordenador_projeto.usuario.nome,
+                        "modalidade": bolsa.modalidade,
+                        "carga_horaria_semanal": bolsa.carga_horaria_semanal,
+                        "tipo_display": bolsa.get_tipo_display(),
+                        "edital_ano_codigo": bolsa.edital.ano_codigo,
+                        "status": bolsa.status,
+                    },
+                }
+            )
+        return Response(historico)

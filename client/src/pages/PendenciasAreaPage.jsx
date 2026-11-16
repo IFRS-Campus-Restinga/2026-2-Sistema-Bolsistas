@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
 import { frequenciasFetch } from '../api'
 import {
-  AcoesCell,
   Alert,
-  Badge,
+  Button,
   Carregando,
   DataTable,
+  EmptyState,
+  IconCheckCircle,
   PageHeader,
+  SectionTitle,
+  StatusPill,
   useConfirm,
   useToast,
 } from '../components'
@@ -14,140 +17,106 @@ import { formatarData, formatarDataHora } from '../utils/dataHora'
 import { formatarMes } from '../utils/mesReferencia'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 
-function SituacaoSolicitacao({ pendencia }) {
-  if (!pendencia.solicitada_em) return <span className="text-sm text-gray-400">Não solicitada</span>
+const POR_PAGINA = 5
+
+function Nome({ children }) {
+  return <span className="font-medium text-gray-900">{children}</span>
+}
+
+function Projeto({ item }) {
   return (
-    <div className="flex flex-col items-start gap-1">
-      <Badge status="SOLICITADO" label="Solicitada" />
-      <span className="text-xs text-gray-400">{formatarDataHora(pendencia.solicitada_em)}</span>
-      {pendencia.lida_em && <span className="text-xs text-gray-400">Lida pelo coordenador</span>}
-    </div>
+    <span className="block">
+      <span className="block text-gray-700">{item.projeto_titulo}</span>
+      <span className="text-xs text-gray-400">{item.coordenador_projeto_nome}</span>
+    </span>
   )
 }
 
-function GrupoDaBolsa({ grupo, onSolicitar }) {
-  const linhasFrequencias = grupo.frequencias.map((pendencia) => [
-    pendencia.aluno_nome,
-    formatarMes(pendencia.mes_referencia),
-    formatarData(pendencia.prazo),
-    <SituacaoSolicitacao key="solicitacao" pendencia={pendencia} />,
-    <AcoesCell
-      key="acoes"
-      mostrar={!pendencia.solicitada_em}
-      acoes={[
-        {
-          label: 'Solicitar lançamento',
-          variant: 'primary',
-          onClick: () => onSolicitar(grupo, pendencia),
-        },
-      ]}
-    />,
-  ])
+function Suave({ children }) {
+  return <span className="text-gray-500">{children}</span>
+}
 
-  const linhasRelatorios = grupo.relatorios.map((pendencia) => [
-    pendencia.aluno_nome,
-    <Badge key="situacao" status={pendencia.situacao} label={pendencia.situacao_display} />,
-    formatarData(pendencia.prazo),
-  ])
-
+/** Seção de um tipo de pendência, como no protótipo: título, contagem e tabela de 5 em 5. */
+function Secao({ titulo, descricao, colunas, linhas }) {
   return (
-    <section className="mb-7 rounded-2xl border border-gray-100 bg-white p-5 shadow-card">
-      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <h2 className="text-base font-bold text-gray-900">{grupo.projeto_titulo}</h2>
-          <p className="text-sm text-gray-500">
-            Coordenador(a): {grupo.coordenador_projeto_nome} · {grupo.edital_ano_codigo} ·{' '}
-            {grupo.tipo_display}
-          </p>
+    <section>
+      <SectionTitle
+        title={titulo}
+        description={descricao}
+        action={
+          <StatusPill label={String(linhas.length)} tone={linhas.length ? 'warning' : 'success'} />
+        }
+      />
+      {linhas.length === 0 ? (
+        <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-3 text-[13px] text-gray-500">
+          <IconCheckCircle size={16} className="text-brand" /> Nada pendente aqui.
         </div>
-        <span className="text-sm text-gray-500">
-          {grupo.frequencias.length + grupo.relatorios.length}{' '}
-          {grupo.frequencias.length + grupo.relatorios.length === 1 ? 'pendência' : 'pendências'}
-        </span>
-      </div>
-
-      {grupo.frequencias.length > 0 && (
-        <div className="mb-4">
-          <h3 className="mb-2 text-sm font-semibold text-gray-700">
-            Frequências aguardando lançamento
-          </h3>
-          <DataTable
-            columns={['Bolsista', 'Mês', 'Prazo', 'Solicitação', 'Ações']}
-            rows={linhasFrequencias}
-            porPagina={null}
-          />
-        </div>
-      )}
-
-      {grupo.relatorios.length > 0 && (
-        <div>
-          <h3 className="mb-2 text-sm font-semibold text-gray-700">
-            Relatórios finais não enviados no prazo
-          </h3>
-          <DataTable
-            columns={['Bolsista', 'Situação', 'Prazo']}
-            rows={linhasRelatorios}
-            porPagina={null}
-          />
-        </div>
+      ) : (
+        <DataTable columns={colunas} rows={linhas} porPagina={POR_PAGINA} />
       )}
     </section>
+  )
+}
+
+function AcaoFrequencia({ item, onSolicitar }) {
+  if (item.solicitada_em) {
+    return (
+      <span className="text-xs text-gray-400">
+        Lançamento solicitado {formatarDataHora(item.solicitada_em)}
+        {item.lida_em && ' · lido pelo coordenador'}
+      </span>
+    )
+  }
+  return (
+    <Button size="sm" onClick={() => onSolicitar(item)}>
+      Solicitar lançamento
+    </Button>
   )
 }
 
 export default function PendenciasAreaPage() {
   const confirmar = useConfirm()
   const toast = useToast()
-  const [grupos, setGrupos] = useState([])
-  const [carregando, setCarregando] = useState(true)
+  const [dados, setDados] = useState(null)
   const [erro, setErro] = useState('')
   const [versao, setVersao] = useState(0)
 
   useEffect(() => {
     let ativo = true
-
-    async function carregar() {
-      try {
-        const response = await frequenciasFetch('/area/pendencias/')
-        const dados = await response.json().catch(() => null)
-        if (!response.ok || !Array.isArray(dados)) {
-          throw new Error(mensagemDeErro(dados, 'Não foi possível carregar as pendências.'))
+    frequenciasFetch('/area/pendencias/')
+      .then(async (response) => {
+        const corpo = await response.json().catch(() => null)
+        if (!response.ok || !corpo?.frequencias) {
+          throw new Error(mensagemDeErro(corpo, 'Não foi possível carregar as pendências.'))
         }
         if (ativo) {
-          setGrupos(dados)
+          setDados(corpo)
           setErro('')
         }
-      } catch (error) {
-        if (ativo) setErro(error.message)
-      } finally {
-        if (ativo) setCarregando(false)
-      }
-    }
-
-    carregar()
+      })
+      .catch((e) => {
+        if (ativo) setErro(e.message)
+      })
     return () => {
       ativo = false
     }
   }, [versao])
 
-  function solicitar(grupo, pendencia) {
+  function solicitar(item) {
     confirmar({
       title: 'Solicitar lançamento da frequência?',
-      message: `${grupo.coordenador_projeto_nome} será notificado(a) para lançar a frequência de ${pendencia.aluno_nome} referente a ${formatarMes(pendencia.mes_referencia)}.`,
+      message: `${item.coordenador_projeto_nome} será notificado(a) para lançar a frequência de ${item.aluno_nome} referente a ${formatarMes(item.mes_referencia)}.`,
       confirmLabel: 'Solicitar',
-      tone: 'accent',
+      tone: 'primary',
       onConfirm: async () => {
         const response = await frequenciasFetch('/solicitacoes/', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            vinculo: pendencia.vinculo_id,
-            mes_referencia: pendencia.mes_referencia,
-          }),
+          body: JSON.stringify({ vinculo: item.vinculo_id, mes_referencia: item.mes_referencia }),
         })
-        const dados = await response.json().catch(() => null)
+        const corpo = await response.json().catch(() => null)
         if (!response.ok) {
-          throw new Error(mensagemDeErro(dados, 'Não foi possível enviar a solicitação.'))
+          throw new Error(mensagemDeErro(corpo, 'Não foi possível enviar a solicitação.'))
         }
         toast({ message: 'Solicitação enviada ao coordenador do projeto.', tone: 'success' })
         setVersao((atual) => atual + 1)
@@ -155,26 +124,95 @@ export default function PendenciasAreaPage() {
     })
   }
 
+  const cabecalho = (
+    <PageHeader title="Pendências" description="O que está atrasado na área, agrupado por tipo." />
+  )
+  if (erro) {
+    return (
+      <>
+        {cabecalho}
+        <Alert tone="error">{erro}</Alert>
+      </>
+    )
+  }
+  if (!dados) {
+    return (
+      <>
+        {cabecalho}
+        <Carregando />
+      </>
+    )
+  }
+
+  const { frequencias, termos, relatorios, desligamentos } = dados
+  const total = frequencias.length + termos.length + relatorios.length + desligamentos.length
+
   return (
     <>
-      <PageHeader
-        title="Pendências"
-        description="O que está atrasado na área, agrupado por tipo."
-      />
-
-      {erro && <Alert tone="error">{erro}</Alert>}
-
-      {carregando ? (
-        <Carregando />
+      {cabecalho}
+      {total === 0 ? (
+        <EmptyState
+          icon={<IconCheckCircle className="text-brand" />}
+          title="Nenhuma pendência na área"
+          description="Todas as frequências foram lançadas, os termos de compromisso foram enviados e não há relatórios nem pedidos de desligamento parados."
+        />
       ) : (
-        !erro &&
-        (grupos.length === 0 ? (
-          <Alert tone="success">Nenhuma pendência de frequência ou relatório na sua área.</Alert>
-        ) : (
-          grupos.map((grupo) => (
-            <GrupoDaBolsa key={grupo.bolsa_id} grupo={grupo} onSolicitar={solicitar} />
-          ))
-        ))
+        <div className="space-y-7">
+          <Secao
+            titulo="Frequências não lançadas"
+            descricao="O coordenador de projeto ainda não lançou a frequência do mês."
+            colunas={['Bolsista', 'Projeto', 'Mês', 'Prazo', '']}
+            linhas={frequencias.map((item) => [
+              <Nome key="nome">{item.aluno_nome}</Nome>,
+              <Projeto key="projeto" item={item} />,
+              formatarMes(item.mes_referencia),
+              <Suave key="prazo">{formatarData(item.prazo)}</Suave>,
+              <div key="acao" className="text-right">
+                <AcaoFrequencia item={item} onSolicitar={solicitar} />
+              </div>,
+            ])}
+          />
+          <Secao
+            titulo="Termos de compromisso pendentes"
+            descricao="Bolsistas indicados cujo termo assinado ainda não foi concluído."
+            colunas={['Bolsista', 'Projeto', 'Situação', 'Desde']}
+            linhas={termos.map((item) => [
+              <Nome key="nome">{item.aluno_nome}</Nome>,
+              <Projeto key="projeto" item={item} />,
+              <StatusPill
+                key="situacao"
+                size="sm"
+                tone={item.situacao === 'A_REVISAR' ? 'info' : 'warning'}
+                label={item.situacao_display}
+              />,
+              <Suave key="desde">{formatarData(item.desde)}</Suave>,
+            ])}
+          />
+          <Secao
+            titulo="Relatórios finais atrasados"
+            descricao="O prazo de entrega do edital passou e o relatório final não foi enviado."
+            colunas={['Bolsista', 'Projeto', 'Situação', 'Prazo']}
+            linhas={relatorios.map((item) => [
+              <Nome key="nome">{item.aluno_nome}</Nome>,
+              <Projeto key="projeto" item={item} />,
+              <StatusPill key="situacao" size="sm" tone="danger" label={item.situacao_display} />,
+              <Suave key="prazo">{formatarData(item.prazo)}</Suave>,
+            ])}
+          />
+          <Secao
+            titulo="Pedidos de desligamento parados"
+            descricao="O bolsista pediu desligamento há mais de 3 dias e o coordenador ainda não confirmou."
+            colunas={['Bolsista', 'Projeto', 'Protocolo', 'Aguardando há']}
+            linhas={desligamentos.map((item) => [
+              <Nome key="nome">{item.aluno_nome}</Nome>,
+              <Projeto key="projeto" item={item} />,
+              <span key="protocolo" className="font-mono text-xs">
+                {item.protocolo}
+              </span>,
+              <Suave key="dias">{item.dias} dias</Suave>,
+            ])}
+          />
+        </div>
       )}
     </>
   )

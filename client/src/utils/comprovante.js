@@ -1,9 +1,13 @@
-import { inscricoesFetch } from '../api'
+import { bolsistasFetch, inscricoesFetch } from '../api'
 
 async function baixarPdf(caminho, nome) {
   const res = await inscricoesFetch(caminho)
   if (!res.ok) throw new Error('Não foi possível gerar o PDF do comprovante.')
-  const url = URL.createObjectURL(await res.blob())
+  salvarBlob(await res.blob(), nome)
+}
+
+function salvarBlob(blob, nome) {
+  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = nome
@@ -23,4 +27,11 @@ export function baixarComprovanteRecurso(recursoId, protocolo) {
     `/recursos/${recursoId}/comprovante.pdf`,
     `comprovante-${protocolo || recursoId}.pdf`
   )
+}
+
+/** Baixa o PDF do comprovante de desligamento (bolsista, coordenador do projeto ou área). */
+export async function baixarComprovanteDesligamento(pedidoId, protocolo) {
+  const res = await bolsistasFetch(`/desligamentos/${pedidoId}/comprovante.pdf`)
+  if (!res.ok) throw new Error('Não foi possível gerar o PDF do comprovante.')
+  salvarBlob(await res.blob(), `comprovante-${protocolo || pedidoId}.pdf`)
 }

@@ -13,7 +13,7 @@ import {
   SectionTitle,
   StatusPill,
   Tag,
-  useConfirm,
+  useComprovanteDesligamento,
   useToast,
   useVisualizador,
 } from '../components'
@@ -21,6 +21,10 @@ import { formatarData } from '../utils/dataHora'
 import { formatarMesCurto } from '../utils/mesReferencia'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 import MotivoModal from './MotivoModal'
+import {
+  CartaoPedidoDesligamento,
+  ConfirmarDesligamentoModal,
+} from './PedidoDesligamentoCoordenador'
 import RevisarTermoDrawer from './RevisarTermoDrawer'
 
 const OCUPAM_VAGA = ['ATIVO', 'AGUARDANDO_TERMO']
@@ -60,7 +64,6 @@ function FrequenciaRecente({ meses }) {
  * vê os bolsistas dela com o termo, a frequência recente e as ações.
  */
 export default function MeusBolsistasPage() {
-  const confirmar = useConfirm()
   const toast = useToast()
   const [bolsas, setBolsas] = useState(null)
   const [vinculos, setVinculos] = useState([])
@@ -70,7 +73,8 @@ export default function MeusBolsistasPage() {
   const [bolsaId, setBolsaId] = useState(null)
   const [desligando, setDesligando] = useState(null)
   const [cancelando, setCancelando] = useState(null)
-  const [rejeitando, setRejeitando] = useState(null)
+  const [confirmando, setConfirmando] = useState(null)
+  const [verComprovante, comprovante] = useComprovanteDesligamento()
   const [revisandoTermo, setRevisandoTermo] = useState(null)
   const [visualizar, visualizador] = useVisualizador()
 
@@ -124,33 +128,6 @@ export default function MeusBolsistasPage() {
     recarregar()
   }
 
-  async function decidirPedido(pedido, aprovar, justificativa = '') {
-    const response = await bolsistasFetch(`/desligamentos/${pedido.id}/decisao/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ aprovar, justificativa }),
-    })
-    const dados = await response.json().catch(() => null)
-    if (!response.ok) throw new Error(mensagemDeErro(dados, 'Não foi possível decidir o pedido.'))
-    toast({
-      message: aprovar
-        ? 'Pedido aprovado e vínculo desligado.'
-        : 'Pedido de desligamento recusado.',
-      tone: 'success',
-    })
-    recarregar()
-  }
-
-  function aprovarPedido(pedido) {
-    confirmar({
-      title: 'Aprovar desligamento',
-      message: `${pedido.aluno_nome} será desligado(a) e a vaga volta a ficar aberta.`,
-      confirmLabel: 'Aprovar desligamento',
-      tone: 'danger',
-      onConfirm: () => decidirPedido(pedido, true),
-    })
-  }
-
   async function lembrarAluno(vinculo) {
     const response = await bolsistasFetch(`/vinculos/${vinculo.id}/termo/lembrete/`, {
       method: 'POST',
@@ -176,17 +153,12 @@ export default function MeusBolsistasPage() {
       {erro && <Alert tone="error">{erro}</Alert>}
 
       {pedidos.map((pedido) => (
-        <Alert key={pedido.id} tone="warning" title={`${pedido.aluno_nome} pediu desligamento`}>
-          <span className="block">“{pedido.motivo}”</span>
-          <span className="mt-2 flex gap-2">
-            <Button size="sm" onClick={() => setRejeitando(pedido)}>
-              Recusar
-            </Button>
-            <Button size="sm" variant="primary" onClick={() => aprovarPedido(pedido)}>
-              Aprovar desligamento
-            </Button>
-          </span>
-        </Alert>
+        <CartaoPedidoDesligamento
+          key={pedido.id}
+          pedido={pedido}
+          onConfirmar={() => setConfirmando(pedido)}
+          onComprovante={() => verComprovante(pedido)}
+        />
       ))}
 
       {!bolsas && !erro ? (
@@ -284,19 +256,18 @@ export default function MeusBolsistasPage() {
           }}
         />
       )}
-      {rejeitando && (
-        <MotivoModal
-          title="Recusar pedido de desligamento"
-          description={`Informe para ${rejeitando.aluno_nome} por que o pedido não será aprovado.`}
-          label="Justificativa"
-          confirmLabel="Recusar pedido"
-          onClose={() => setRejeitando(null)}
-          onConfirm={async (justificativa) => {
-            await decidirPedido(rejeitando, false, justificativa)
-            setRejeitando(null)
+      {confirmando && (
+        <ConfirmarDesligamentoModal
+          pedido={confirmando}
+          onClose={() => setConfirmando(null)}
+          onConfirmado={() => {
+            setConfirmando(null)
+            toast({ message: 'Desligamento confirmado.', tone: 'success' })
+            recarregar()
           }}
         />
       )}
+      {comprovante}
     </>
   )
 }

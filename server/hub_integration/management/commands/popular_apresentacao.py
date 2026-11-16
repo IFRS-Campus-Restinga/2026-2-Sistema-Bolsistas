@@ -35,8 +35,10 @@ from bolsas.models import (
     StatusBolsa,
     TipoBolsaModalidade,
 )
+from bolsistas.comprovantes import protocolo_do_desligamento
 from bolsistas.models import (
     CancelamentoVaga,
+    MotivoDesligamento,
     OrigemDesligamento,
     OrigemVinculo,
     RelatorioFinal,
@@ -875,11 +877,23 @@ class Command(BaseCommand):
             vinculo=mateus,
             solicitante=mateus.aluno,
             origem=OrigemDesligamento.ALUNO,
+            categoria=MotivoDesligamento.CONCLUSAO_CURSO,
             motivo="Vou mudar de turno e não terei mais horário disponível.",
+            declaracao_aceita_em=self.momento(-5),
         )
-        datar(pedido, solicitada_em=self.momento(-2))
+        # Parado há mais de 3 dias: aparece também em Pendências da área.
+        datar(pedido, solicitada_em=self.momento(-5))
+        protocolo = protocolo_do_desligamento(pedido)
+        registrar_log(
+            usuario=mateus.aluno,
+            acao=AcaoAuditoria.CRIACAO,
+            entidade=EntidadeAuditoria.DESLIGAMENTO,
+            entidade_id=pedido.pk,
+            descricao=f"Pedido de desligamento {protocolo} de Mateus Freitas.",
+        )
         Notificacao.para(self.juliana).aviso().titulo("Pedido de desligamento").mensagem(
-            "Mateus Freitas pediu desligamento da bolsa."
+            f"Mateus Freitas pediu desligamento da bolsa (protocolo {protocolo}). Confirme o "
+            "desligamento em Meus bolsistas."
         ).destino(Destino.PROJETO_BOLSISTAS).enviar()
 
         b11 = self.bolsa(self.p_agua, edital, "PESQUISA", "BICT", 12, StatusBolsa.PREENCHIDA, 2)
@@ -951,7 +965,7 @@ class Command(BaseCommand):
         vinculo.status = StatusVinculo.DESLIGADO
         vinculo.save(update_fields=["status"])
         datar(vinculo, desligado_em=self.momento(dias))
-        SolicitacaoDesligamento.objects.create(
+        pedido = SolicitacaoDesligamento.objects.create(
             vinculo=vinculo,
             solicitante=coordenador,
             origem=OrigemDesligamento.COORDENADOR_PROJETO,
@@ -961,6 +975,8 @@ class Command(BaseCommand):
             decidida_em=self.momento(dias),
             notificada_area_em=self.momento(dias),
         )
+        # O registro é do mesmo dia do desligamento (o protocolo usa essa data).
+        datar(pedido, solicitada_em=self.momento(dias))
 
     def edital_encerrado(self):
         """Bolsa encerrada e finalizada, com ciência da área: histórico da Ana."""
@@ -1011,12 +1027,22 @@ class Command(BaseCommand):
                 entidade_id=edital.pk,
                 descricao=f"Edital {edital.ano_codigo} publicado.",
             )
-        registrar_log(
-            usuario=self.area["ENSINO"],
-            acao=AcaoAuditoria.REJEICAO,
-            entidade=EntidadeAuditoria.BOLSA,
-            descricao="Bolsa do projeto de acessibilidade rejeitada.",
-        )
+        # Decisões da área sobre as bolsas (Histórico de decisões em Solicitações).
+        for bolsa in Bolsa.objects.exclude(status=StatusBolsa.SOLICITADA).order_by("id"):
+            area = self.area["EXTENSAO" if bolsa.tipo == "INDISSOCIAVEL" else bolsa.tipo]
+            rejeitada = bolsa.status == StatusBolsa.REJEITADA
+            descricao = f'Bolsa do projeto "{bolsa.projeto.titulo}" ' + (
+                f"rejeitada. Justificativa: {bolsa.justificativa_decisao}"
+                if rejeitada
+                else "aprovada."
+            )
+            registrar_log(
+                usuario=area,
+                acao=AcaoAuditoria.REJEICAO if rejeitada else AcaoAuditoria.APROVACAO,
+                entidade=EntidadeAuditoria.BOLSA,
+                entidade_id=bolsa.pk,
+                descricao=descricao,
+            )
 
         # Espalha a auditoria pelos últimos dias, do mais antigo ao mais recente.
         from auditoria.models import LogAuditoria

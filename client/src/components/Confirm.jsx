@@ -68,11 +68,7 @@ export function ConfirmProvider({ children }) {
           )}
           {erro && <Alert tone="error">{erro}</Alert>}
           <FormActions>
-            <Button
-              variant={opts.tone === 'danger' ? 'outline' : 'danger'}
-              onClick={fechar}
-              disabled={executando}
-            >
+            <Button onClick={fechar} disabled={executando}>
               Cancelar
             </Button>
             <Button

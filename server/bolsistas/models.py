@@ -158,7 +158,18 @@ class OrigemDesligamento(models.TextChoices):
 class StatusSolicitacaoDesligamento(models.TextChoices):
     PENDENTE = "PENDENTE", "Pendente"
     APROVADA = "APROVADA", "Aprovada"
+    # Só pedidos antigos: o coordenador não recusa mais o pedido do bolsista.
     REJEITADA = "REJEITADA", "Rejeitada"
+    CANCELADA = "CANCELADA", "Cancelada"
+
+
+class MotivoDesligamento(models.TextChoices):
+    CONCLUSAO_CURSO = "CONCLUSAO_CURSO", "Conclusão, trancamento ou troca de curso"
+    OUTRA_BOLSA = "OUTRA_BOLSA", "Outra bolsa ou estágio"
+    TRABALHO = "TRABALHO", "Trabalho"
+    SAUDE = "SAUDE", "Saúde"
+    PESSOAL = "PESSOAL", "Motivos pessoais ou familiares"
+    OUTRO = "OUTRO", "Outro"
 
 
 class SolicitacaoDesligamento(models.Model):
@@ -173,7 +184,14 @@ class SolicitacaoDesligamento(models.Model):
         related_name="desligamentos_solicitados",
     )
     origem = models.CharField(max_length=25, choices=OrigemDesligamento.choices)
+    # Categoria do motivo: obrigatória no pedido do bolsista; vazia nos antigos.
+    categoria = models.CharField(
+        max_length=20, choices=MotivoDesligamento.choices, blank=True, default=""
+    )
     motivo = models.TextField()
+    # O bolsista aceita a declaração de ciência ao enviar o pedido.
+    declaracao_aceita_em = models.DateTimeField(null=True, blank=True)
+    cancelada_em = models.DateTimeField(null=True, blank=True)
     status = models.CharField(
         max_length=10,
         choices=StatusSolicitacaoDesligamento.choices,

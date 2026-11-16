@@ -23,13 +23,14 @@ import {
   useToast,
   IconEye,
   useVisualizador,
+  useComprovanteDesligamento,
 } from '../components'
 import { formatarData, formatarDataHora } from '../utils/dataHora'
 import { MODALIDADE_LABEL } from '../utils/bolsa'
 import { formatarMoeda } from '../utils/formatarMoeda'
 import { formatarMesCurto } from '../utils/mesReferencia'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
-import MotivoModal from './MotivoModal'
+import { CartaoDesligamento, PedidoDesligamentoModal } from './DesligamentoAluno'
 
 const UM_DIA = 24 * 60 * 60 * 1000
 
@@ -329,8 +330,9 @@ function PendenciasDoTermo({ vinculo, dadosTermo }) {
   )
 }
 
-function BolsasFinalizadas({ vinculos }) {
+function BolsasFinalizadas({ vinculos, pedidos }) {
   const [aberto, setAberto] = useState(false)
+  const [verComprovante, comprovante] = useComprovanteDesligamento()
   if (vinculos.length === 0) return null
   return (
     <div className="mt-8">
@@ -355,19 +357,25 @@ function BolsasFinalizadas({ vinculos }) {
                 </div>
                 <StatusPill status={item.status} size="sm" />
               </div>
-              {item.termo?.assinado && (
-                <Button
-                  className="mt-3"
-                  size="sm"
-                  onClick={() => abrir(item.termo.arquivo_assinado_url)}
-                >
-                  <IconDownload size={14} /> Baixar termo final
-                </Button>
-              )}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {item.termo?.assinado && (
+                  <Button size="sm" onClick={() => abrir(item.termo.arquivo_assinado_url)}>
+                    <IconDownload size={14} /> Baixar termo final
+                  </Button>
+                )}
+                {pedidos
+                  .filter((pedido) => pedido.vinculo === item.id && pedido.status === 'APROVADA')
+                  .map((pedido) => (
+                    <Button key={pedido.id} size="sm" onClick={() => verComprovante(pedido)}>
+                      <IconFileText size={14} /> Comprovante de desligamento
+                    </Button>
+                  ))}
+              </div>
             </Card>
           ))}
         </div>
       )}
+      {comprovante}
     </div>
   )
 }
@@ -559,33 +567,6 @@ function Pagamentos({ meses, valorMensal, onNav }) {
   )
 }
 
-function Desligamento({ pedido, onPedir }) {
-  return (
-    <div className="mt-8 rounded-card border border-red-200 p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="text-sm font-semibold text-gray-900">Pedir desligamento</div>
-          <p className="text-sm text-gray-500">
-            O coordenador do projeto analisa o pedido. Você será notificado(a) da decisão.
-          </p>
-        </div>
-        {pedido?.status === 'PENDENTE' ? (
-          <StatusPill status="PENDENTE" label="Pedido em análise" />
-        ) : (
-          <Button variant="danger" onClick={onPedir}>
-            Pedir desligamento
-          </Button>
-        )}
-      </div>
-      {pedido?.status === 'REJEITADA' && (
-        <p className="mt-3 text-sm text-gray-600">
-          Seu último pedido foi rejeitado: {pedido.justificativa_decisao}
-        </p>
-      )}
-    </div>
-  )
-}
-
 export default function MinhaBolsaPage({ onNav }) {
   const toast = useToast()
   const [dados, setDados] = useState(null)
@@ -671,28 +652,13 @@ export default function MinhaBolsaPage({ onNav }) {
             </Button>
           }
         />
-        <BolsasFinalizadas vinculos={dados.finalizados ?? []} />
+        <BolsasFinalizadas vinculos={dados.finalizados ?? []} pedidos={dados.pedidos} />
       </>
     )
   }
 
-  const pedido = dados.pedidos.find((item) => item.vinculo === vinculo.id)
+  const pedidos = dados.pedidos.filter((item) => item.vinculo === vinculo.id)
   const meses = dados.historico.find((item) => item.vinculo_id === vinculo.id)?.meses ?? []
-
-  async function pedirDesligamento(motivo) {
-    const response = await bolsistasFetch(`/meus-vinculos/${vinculo.id}/desligamento/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ motivo }),
-    })
-    const resposta = await response.json().catch(() => null)
-    if (!response.ok) {
-      throw new Error(mensagemDeErro(resposta, 'Não foi possível enviar o pedido.'))
-    }
-    setDesligando(false)
-    toast({ message: 'Pedido de desligamento enviado.', tone: 'success' })
-    recarregar()
-  }
 
   return (
     <>
@@ -740,17 +706,23 @@ export default function MinhaBolsaPage({ onNav }) {
 
       <Pagamentos meses={meses} valorMensal={vinculo.valor_mensal} onNav={onNav} />
 
-      <Desligamento pedido={pedido} onPedir={() => setDesligando(true)} />
+      <CartaoDesligamento
+        pedidos={pedidos}
+        onPedir={() => setDesligando(true)}
+        onAtualizado={recarregar}
+      />
 
-      <BolsasFinalizadas vinculos={dados.finalizados ?? []} />
+      <BolsasFinalizadas vinculos={dados.finalizados ?? []} pedidos={dados.pedidos} />
 
       {desligando && (
-        <MotivoModal
-          title="Pedir desligamento"
-          description={`Informe por que você não poderá continuar na bolsa do projeto “${vinculo.projeto_titulo}”. O coordenador do projeto analisará o pedido.`}
-          confirmLabel="Enviar pedido"
+        <PedidoDesligamentoModal
+          vinculo={vinculo}
           onClose={() => setDesligando(false)}
-          onConfirm={pedirDesligamento}
+          onEnviado={() => {
+            setDesligando(false)
+            toast({ message: 'Pedido de desligamento registrado.', tone: 'success' })
+            recarregar()
+          }}
         />
       )}
     </>

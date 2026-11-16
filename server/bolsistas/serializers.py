@@ -6,6 +6,11 @@ from accounts.models import Aluno
 from bolsas.models import Bolsa, StatusBolsa
 from server.validators import validar_upload
 
+from .comprovantes import (
+    dados_do_comprovante_desligamento,
+    declaracao_do_desligamento,
+    protocolo_do_desligamento,
+)
 from .models import (
     EXTENSOES_MODELO_RELATORIO,
     EXTENSOES_RELATORIO,
@@ -14,6 +19,7 @@ from .models import (
     TAMANHO_MAX_RELATORIO_MB,
     TAMANHO_MAX_TERMO_MB,
     CancelamentoVaga,
+    MotivoDesligamento,
     RelatorioFinal,
     SituacaoRelatorio,
     SolicitacaoDesligamento,
@@ -234,23 +240,26 @@ class MotivoDesligamentoSerializer(serializers.Serializer):
         return motivo.strip()
 
 
-class DecisaoDesligamentoSerializer(serializers.Serializer):
-    aprovar = serializers.BooleanField()
-    justificativa = serializers.CharField(
-        max_length=5000,
-        required=False,
-        allow_blank=True,
-        default="",
-        trim_whitespace=True,
-    )
+class PedidoDesligamentoSerializer(MotivoDesligamentoSerializer):
+    """Pedido do bolsista: motivo em categoria, detalhe e a declaração aceita."""
 
-    def validate(self, attrs):
-        attrs["justificativa"] = attrs["justificativa"].strip()
-        if not attrs["aprovar"] and not attrs["justificativa"]:
+    categoria = serializers.ChoiceField(choices=MotivoDesligamento.choices)
+    declaracao_aceita = serializers.BooleanField()
+
+    def validate_declaracao_aceita(self, aceita):
+        if not aceita:
             raise serializers.ValidationError(
-                {"justificativa": "Informe o motivo da rejeição do pedido."}
+                "Aceite a declaração para enviar o pedido de desligamento."
             )
-        return attrs
+        return aceita
+
+
+class ConfirmacaoDesligamentoSerializer(serializers.Serializer):
+    """O coordenador só confirma o pedido do bolsista; a observação é opcional."""
+
+    observacao = serializers.CharField(
+        max_length=5000, required=False, allow_blank=True, default="", trim_whitespace=True
+    )
 
 
 class SolicitacaoDesligamentoSerializer(serializers.ModelSerializer):
@@ -260,6 +269,12 @@ class SolicitacaoDesligamentoSerializer(serializers.ModelSerializer):
     bolsa_id = serializers.IntegerField(source="vinculo.bolsa_id", read_only=True)
     projeto_titulo = serializers.CharField(source="vinculo.bolsa.projeto.titulo", read_only=True)
     solicitante_nome = serializers.CharField(source="solicitante.nome", read_only=True)
+    categoria_display = serializers.CharField(source="get_categoria_display", read_only=True)
+    decidido_por_nome = serializers.CharField(
+        source="decidido_por.nome", read_only=True, default=""
+    )
+    protocolo = serializers.SerializerMethodField()
+    comprovante = serializers.SerializerMethodField()
 
     class Meta:
         model = SolicitacaoDesligamento
@@ -272,15 +287,28 @@ class SolicitacaoDesligamentoSerializer(serializers.ModelSerializer):
             "solicitante_nome",
             "origem",
             "origem_display",
+            "categoria",
+            "categoria_display",
             "motivo",
             "status",
             "status_display",
+            "protocolo",
             "solicitada_em",
+            "declaracao_aceita_em",
             "decidida_em",
+            "decidido_por_nome",
             "justificativa_decisao",
+            "cancelada_em",
             "notificada_area_em",
             "ciencia_area_em",
+            "comprovante",
         ]
+
+    def get_protocolo(self, solicitacao):
+        return protocolo_do_desligamento(solicitacao)
+
+    def get_comprovante(self, solicitacao):
+        return dados_do_comprovante_desligamento(solicitacao)
 
 
 class CancelamentoVagaSerializer(serializers.ModelSerializer):
@@ -313,6 +341,8 @@ class MeuVinculoSerializer(serializers.ModelSerializer):
     bolsa_tipo_display = serializers.CharField(source="bolsa.get_tipo_display", read_only=True)
     bolsa_modalidade = serializers.CharField(source="bolsa.modalidade", read_only=True)
     hoje = serializers.SerializerMethodField()
+    # Texto que o bolsista aceita ao pedir desligamento (o mesmo do comprovante).
+    declaracao_desligamento = serializers.SerializerMethodField()
     bolsa_modalidade_display = serializers.CharField(
         source="bolsa.get_modalidade_display", read_only=True
     )
@@ -355,6 +385,7 @@ class MeuVinculoSerializer(serializers.ModelSerializer):
             "bolsa_modalidade",
             "bolsa_modalidade_display",
             "hoje",
+            "declaracao_desligamento",
             "carga_horaria_semanal",
             "valor_mensal",
             "data_inicio_vigencia",
@@ -383,6 +414,9 @@ class MeuVinculoSerializer(serializers.ModelSerializer):
         caminho = reverse("bolsistas:termo-download", kwargs={"pk": vinculo.pk})
         request = self.context.get("request")
         return request.build_absolute_uri(caminho) if request else caminho
+
+    def get_declaracao_desligamento(self, vinculo):
+        return declaracao_do_desligamento(vinculo)
 
     def get_hoje(self, vinculo):
         """Data do servidor, para a tela contar os dias da vigência sem usar o relógio local."""
@@ -534,6 +568,7 @@ class BolsaParaFinalizarSerializer(serializers.ModelSerializer):
     finalizada_por_nome = serializers.CharField(
         source="finalizada_por.nome", read_only=True, default=""
     )
+    dias_ate_fim_vigencia = serializers.SerializerMethodField()
 
     # Vigência efetiva: a da bolsa (exceção) ou a do edital.
     data_inicio_vigencia = serializers.DateField(source="inicio_vigencia", read_only=True)
@@ -546,10 +581,12 @@ class BolsaParaFinalizarSerializer(serializers.ModelSerializer):
             "status",
             "status_display",
             "tipo_display",
+            "modalidade",
             "modalidade_display",
             "carga_horaria_semanal",
             "data_inicio_vigencia",
             "data_fim_vigencia",
+            "dias_ate_fim_vigencia",
             "prazo_relatorio_encerrado",
             "bolsistas_nomes",
             "relatorios_fora_do_prazo",
@@ -568,6 +605,11 @@ class BolsaParaFinalizarSerializer(serializers.ModelSerializer):
 
     def get_prazo_relatorio_encerrado(self, bolsa):
         return prazo_relatorio_encerrado(bolsa)
+
+    def get_dias_ate_fim_vigencia(self, bolsa):
+        """Dias até o fim da vigência, contados pelo servidor (negativo depois do fim)."""
+        fim = bolsa.fim_vigencia
+        return (fim - timezone.localdate()).days if fim else None
 
     def get_bolsistas_nomes(self, bolsa):
         # Na bolsa encerrada, os bolsistas que concluíram; em andamento, os ativos.
@@ -658,3 +700,16 @@ class BolsaDoCoordenadorProjetoSerializer(serializers.ModelSerializer):
 
     def get_pode_finalizar(self, bolsa):
         return bolsa.status != StatusBolsa.ENCERRADA and not self.get_motivos_bloqueio(bolsa)
+
+
+class VinculoDiretoDaAreaSerializer(serializers.Serializer):
+    """Vínculo direto aprovado, visto pela coordenação de área em Movimentações."""
+
+    id = serializers.IntegerField()
+    aluno_nome = serializers.CharField(source="aluno.nome")
+    projeto_titulo = serializers.CharField(source="bolsa.projeto.titulo")
+    modalidade = serializers.CharField(source="bolsa.modalidade")
+    carga_horaria_semanal = serializers.IntegerField(source="bolsa.carga_horaria_semanal")
+    coordenador_nome = serializers.CharField(source="coordenador_solicitante.nome")
+    data_decisao = serializers.DateTimeField()
+    ciencia_area_em = serializers.DateTimeField()
