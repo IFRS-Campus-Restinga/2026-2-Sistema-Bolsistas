@@ -369,11 +369,14 @@ class RecursoSerializer(serializers.ModelSerializer):
 
     anexos = AnexoRecursoSerializer(many=True, read_only=True)
 
+    bolsa_id = serializers.IntegerField(source="inscricao.bolsa_id", read_only=True)
+
     class Meta:
         model = Recurso
         fields = [
             "id",
             "inscricao",
+            "bolsa_id",
             "projeto_titulo",
             "edital_nome",
             "bolsa_modalidade",

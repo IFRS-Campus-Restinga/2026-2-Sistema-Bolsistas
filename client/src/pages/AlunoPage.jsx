@@ -39,7 +39,7 @@ const secoes = [
     ],
   },
   {
-    title: 'Minha bolsa',
+    title: 'Área do bolsista',
     items: [
       { id: 'minha-bolsa', label: 'Minha bolsa', icon: <IconAward /> },
       { id: 'minha-frequencia', label: 'Minha frequência', icon: <IconCalendarCheck /> },

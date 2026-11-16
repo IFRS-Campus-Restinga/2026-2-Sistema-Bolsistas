@@ -84,6 +84,8 @@ export default function MinhaFrequenciaPage() {
   const [erro, setErro] = useState('')
   const [vinculoId, setVinculoId] = useState(null)
   const [comprovante, setComprovante] = useState(null)
+  // Intervalo escolhido (meses AAAA-MM); vale para a bolsa em que foi escolhido.
+  const [intervalo, setIntervalo] = useState(null)
 
   useEffect(() => {
     let ativo = true
@@ -129,7 +131,18 @@ export default function MinhaFrequenciaPage() {
     )
   }
 
-  const decididos = bolsa.meses.filter((mes) => mes.status_pagamento && !mes.aguarda_area)
+  // Padrão: os últimos 6 meses, terminando no mês corrente (os meses vêm do mais recente).
+  const doIntervalo = intervalo?.vinculoId === bolsa.vinculo_id ? intervalo : null
+  const ate = doIntervalo?.ate ?? bolsa.meses[0].mes_referencia
+  const de = doIntervalo?.de ?? bolsa.meses[Math.min(5, bolsa.meses.length - 1)].mes_referencia
+  const meses = bolsa.meses.filter((mes) => mes.mes_referencia >= de && mes.mes_referencia <= ate)
+  function escolher(campo, valor) {
+    let novo = { de, ate, [campo]: valor }
+    if (novo.de > novo.ate) novo = { de: novo.ate, ate: novo.de }
+    setIntervalo({ vinculoId: bolsa.vinculo_id, ...novo })
+  }
+
+  const decididos = meses.filter((mes) => mes.status_pagamento && !mes.aguarda_area)
   const autorizados = decididos.filter((mes) => mes.status_pagamento === 'AUTORIZADO').length
   const negados = decididos.length - autorizados
 
@@ -173,14 +186,42 @@ export default function MinhaFrequenciaPage() {
         />
         <StatCard
           label="Em andamento"
-          value={bolsa.meses.length - decididos.length}
+          value={meses.length - decididos.length}
           icon={<IconClock />}
           color="orange"
           detail="Aguardando lançamento ou autorização"
         />
       </div>
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2 text-[13px] text-gray-500">
+        De
+        <Select
+          aria-label="Mês inicial"
+          className="h-8! w-auto! py-0! text-[13px]"
+          value={de}
+          onChange={(e) => escolher('de', e.target.value)}
+        >
+          {bolsa.meses.map((mes) => (
+            <option key={mes.mes_referencia} value={mes.mes_referencia}>
+              {formatarMesCurto(mes.mes_referencia)}
+            </option>
+          ))}
+        </Select>
+        até
+        <Select
+          aria-label="Mês final"
+          className="h-8! w-auto! py-0! text-[13px]"
+          value={ate}
+          onChange={(e) => escolher('ate', e.target.value)}
+        >
+          {bolsa.meses.map((mes) => (
+            <option key={mes.mes_referencia} value={mes.mes_referencia}>
+              {formatarMesCurto(mes.mes_referencia)}
+            </option>
+          ))}
+        </Select>
+      </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {bolsa.meses.map((mes) => (
+        {meses.map((mes) => (
           <CartaoDoMes
             key={mes.mes_referencia}
             mes={mes}

@@ -7,6 +7,8 @@ import {
   Carregando,
   Comprovante,
   EmptyState,
+  FiltroSelect,
+  IconChevronDown,
   FileField,
   FormActions,
   FormField,
@@ -33,6 +35,74 @@ const MIN_ARGUMENTOS = 20
 const situacao = (status) =>
   status === 'DEFERIDO' || status === 'INDEFERIDO' ? status : 'EM_ANALISE'
 
+/** Recurso enviado em accordion: o cabeçalho resume, o corpo tem a linha do tempo. */
+function RecursoEnviado({ recurso, aberto, onAlternar, onComprovante }) {
+  return (
+    <Card padded={false}>
+      <button
+        type="button"
+        aria-expanded={aberto}
+        onClick={() => onAlternar(!aberto)}
+        className="flex w-full cursor-pointer items-center justify-between gap-3 border-0 bg-transparent px-5 py-3.5 text-left"
+      >
+        <span className="min-w-0">
+          <span className="block text-[13px] font-medium text-gray-900">
+            {recurso.projeto_titulo}
+          </span>
+          <span className="block text-xs text-gray-500">
+            {recurso.bolsa_modalidade} · {recurso.bolsa_carga_horaria_semanal}h ·{' '}
+            <span className="font-mono">{recurso.protocolo}</span> · enviado{' '}
+            {formatarDataHora(recurso.criado_em)}
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2">
+          <StatusPill status={situacao(recurso.status)} size="sm" />
+          <IconChevronDown
+            size={16}
+            className={`text-gray-400 transition-transform ${aberto ? 'rotate-180' : ''}`}
+          />
+        </span>
+      </button>
+      {aberto && (
+        <div className="border-t border-gray-100 px-5 py-4">
+          <Timeline
+            items={[
+              {
+                id: 'enviado',
+                title: 'Recurso enviado',
+                meta: formatarDataHora(recurso.criado_em),
+                body: recurso.justificativa,
+              },
+              ...(recurso.julgado_em
+                ? [
+                    {
+                      id: 'julgado',
+                      title: `Recurso ${recurso.status === 'DEFERIDO' ? 'deferido' : 'indeferido'}`,
+                      meta: `Coordenador do projeto · ${formatarDataHora(recurso.julgado_em)}`,
+                      tone: recurso.status === 'DEFERIDO' ? 'success' : 'danger',
+                      body: recurso.justificativa_julgamento,
+                    },
+                  ]
+                : [
+                    {
+                      id: 'aguardando',
+                      title: 'Aguardando o julgamento do coordenador do projeto',
+                      tone: 'warning',
+                    },
+                  ]),
+            ]}
+          />
+          <div className="mt-3 flex justify-end">
+            <Button size="sm" onClick={onComprovante}>
+              <IconFileText size={14} /> Comprovante
+            </Button>
+          </div>
+        </div>
+      )}
+    </Card>
+  )
+}
+
 /**
  * Meus recursos do aluno, como no protótipo: inscrições que ainda podem receber recurso,
  * os recursos enviados com a linha do tempo do julgamento e o comprovante de cada um.
@@ -44,6 +114,8 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
   const [versao, setVersao] = useState(0)
   const [abrindo, setAbrindo] = useState(inscricaoInicial)
   const [comprovante, setComprovante] = useState(null)
+  const [bolsa, setBolsa] = useState('todos')
+  const [abertos, setAbertos] = useState({})
 
   useEffect(() => {
     let ativo = true
@@ -79,6 +151,22 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
       inscricao.status === 'INDEFERIDA' && !inscricao.recurso && inscricao.prazo_recurso?.aberto
   )
   const inscricaoAberta = (inscricoes ?? []).find((inscricao) => inscricao.id === abrindo)
+
+  // Filtro pela bolsa da inscrição: uma opção por bolsa que tem recurso.
+  const bolsas = [
+    ...new Map(
+      (recursos ?? []).map((recurso) => [
+        String(recurso.bolsa_id),
+        {
+          valor: String(recurso.bolsa_id),
+          rotulo: `${recurso.projeto_titulo} · ${recurso.bolsa_modalidade} ${recurso.bolsa_carga_horaria_semanal}h`,
+        },
+      ])
+    ).values(),
+  ]
+  const filtrados = (recursos ?? []).filter(
+    (recurso) => bolsa === 'todos' || String(recurso.bolsa_id) === bolsa
+  )
 
   function fecharFormulario() {
     setAbrindo(null)
@@ -125,7 +213,20 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
             </section>
           )}
 
-          <SectionTitle title="Recursos enviados" />
+          <SectionTitle
+            title="Recursos enviados"
+            action={
+              bolsas.length > 1 && (
+                <FiltroSelect
+                  label="Bolsa"
+                  value={bolsa}
+                  onChange={setBolsa}
+                  opcoes={bolsas}
+                  rotuloTodos="Todas as bolsas"
+                />
+              )
+            }
+          />
           {recursos?.length === 0 ? (
             <EmptyState
               compact
@@ -134,47 +235,17 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
               description="Se uma inscrição sua for indeferida, você poderá contestá-la aqui."
             />
           ) : (
-            <div className="flex flex-col gap-3">
-              {(recursos ?? []).map((recurso) => (
-                <Card key={recurso.id}>
-                  <div className="mb-3 flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-[13px] font-medium text-gray-900">
-                        {recurso.projeto_titulo}
-                      </div>
-                      <div className="text-xs text-gray-500">
-                        {recurso.bolsa_modalidade} · {recurso.bolsa_carga_horaria_semanal}h
-                      </div>
-                    </div>
-                    <StatusPill status={situacao(recurso.status)} />
-                  </div>
-                  <Timeline
-                    items={[
-                      {
-                        id: 'enviado',
-                        title: 'Recurso enviado',
-                        meta: formatarDataHora(recurso.criado_em),
-                        body: recurso.justificativa,
-                      },
-                      ...(recurso.julgado_em
-                        ? [
-                            {
-                              id: 'julgado',
-                              title: `Recurso ${recurso.status === 'DEFERIDO' ? 'deferido' : 'indeferido'}`,
-                              meta: `Coordenador do projeto · ${formatarDataHora(recurso.julgado_em)}`,
-                              tone: recurso.status === 'DEFERIDO' ? 'success' : 'danger',
-                              body: recurso.justificativa_julgamento,
-                            },
-                          ]
-                        : []),
-                    ]}
-                  />
-                  <div className="mt-3 flex justify-end">
-                    <Button size="sm" onClick={() => setComprovante(recurso)}>
-                      <IconFileText size={14} /> Comprovante
-                    </Button>
-                  </div>
-                </Card>
+            <div className="flex flex-col gap-2">
+              {filtrados.map((recurso) => (
+                <RecursoEnviado
+                  key={recurso.id}
+                  recurso={recurso}
+                  aberto={abertos[recurso.id] ?? situacao(recurso.status) === 'EM_ANALISE'}
+                  onAlternar={(aberto) =>
+                    setAbertos((atual) => ({ ...atual, [recurso.id]: aberto }))
+                  }
+                  onComprovante={() => setComprovante(recurso)}
+                />
               ))}
             </div>
           )}

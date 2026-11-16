@@ -10,6 +10,8 @@ import {
   FileField,
   FormField,
   IconAward,
+  IconChevronLeft,
+  IconChevronRight,
   IconCheckCircle,
   IconClock,
   IconDownload,
@@ -19,6 +21,7 @@ import {
   PageHeader,
   SectionTitle,
   StatusPill,
+  Tabs,
   TextInput,
   useToast,
   IconEye,
@@ -330,52 +333,57 @@ function PendenciasDoTermo({ vinculo, dadosTermo }) {
   )
 }
 
-function BolsasFinalizadas({ vinculos, pedidos }) {
-  const [aberto, setAberto] = useState(false)
+/** Aba "Anteriores": bolsas encerradas ou desligadas, com o termo e o comprovante. */
+function BolsasAnteriores({ vinculos, pedidos }) {
   const [verComprovante, comprovante] = useComprovanteDesligamento()
-  if (vinculos.length === 0) return null
+  const [visualizar, visualizador] = useVisualizador()
+  if (vinculos.length === 0) {
+    return <EmptyState icon={<IconAward />} title="Nenhuma bolsa anterior" />
+  }
   return (
-    <div className="mt-8">
-      <SectionTitle
-        title={`Bolsas finalizadas (${vinculos.length})`}
-        action={
-          <Button variant="ghost" size="sm" onClick={() => setAberto((atual) => !atual)}>
-            {aberto ? 'Ocultar' : 'Mostrar'}
-          </Button>
-        }
-      />
-      {aberto && (
-        <div className="grid gap-3 md:grid-cols-2">
-          {vinculos.map((item) => (
-            <Card key={item.id} className="p-4!">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="font-medium text-gray-900">{item.projeto_titulo}</div>
-                  <div className="text-xs text-gray-500">
-                    {item.edital_ano_codigo} · {item.bolsa_modalidade_display}
-                  </div>
-                </div>
-                <StatusPill status={item.status} size="sm" />
+    <div className="grid gap-3 md:grid-cols-2">
+      {vinculos.map((item) => (
+        <Card key={item.id} className="p-4!">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="font-medium text-gray-900">{item.projeto_titulo}</div>
+              <div className="text-xs text-gray-500">
+                {item.bolsa_modalidade} · {item.carga_horaria_semanal}h · {item.edital_ano_codigo}
               </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {item.termo?.assinado && (
-                  <Button size="sm" onClick={() => abrir(item.termo.arquivo_assinado_url)}>
-                    <IconDownload size={14} /> Baixar termo final
-                  </Button>
-                )}
-                {pedidos
-                  .filter((pedido) => pedido.vinculo === item.id && pedido.status === 'APROVADA')
-                  .map((pedido) => (
-                    <Button key={pedido.id} size="sm" onClick={() => verComprovante(pedido)}>
-                      <IconFileText size={14} /> Comprovante de desligamento
-                    </Button>
-                  ))}
-              </div>
-            </Card>
-          ))}
-        </div>
-      )}
+            </div>
+            {item.status === 'DESLIGADO' ? (
+              <StatusPill status="DESLIGADO" size="sm" />
+            ) : (
+              <StatusPill label="Concluída" tone="success" size="sm" />
+            )}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {item.termo?.assinado && (
+              <Button
+                size="sm"
+                onClick={() =>
+                  visualizar({
+                    label: 'Termo de compromisso',
+                    fileName: item.termo.nome_original_assinado || 'termo_compromisso.pdf',
+                    url: item.termo.arquivo_assinado_url,
+                  })
+                }
+              >
+                <IconFileText size={14} /> Ver termo
+              </Button>
+            )}
+            {pedidos
+              .filter((pedido) => pedido.vinculo === item.id && pedido.status === 'APROVADA')
+              .map((pedido) => (
+                <Button key={pedido.id} size="sm" onClick={() => verComprovante(pedido)}>
+                  <IconFileText size={14} /> Comprovante de desligamento
+                </Button>
+              ))}
+          </div>
+        </Card>
+      ))}
       {comprovante}
+      {visualizador}
     </div>
   )
 }
@@ -532,23 +540,58 @@ function CartaoRelatorio({ vinculo, onEnviado }) {
   )
 }
 
+const PAGAMENTOS_POR_GRUPO = 4
+
 function Pagamentos({ meses, valorMensal, onNav }) {
   const lancados = meses.filter((mes) => mes.status_pagamento)
+  const [grupo, setGrupo] = useState(0)
+  const grupos = Math.max(1, Math.ceil(lancados.length / PAGAMENTOS_POR_GRUPO))
+  const atual = Math.min(grupo, grupos - 1)
+  const inicio = atual * PAGAMENTOS_POR_GRUPO
+  const visiveis = lancados.slice(inicio, inicio + PAGAMENTOS_POR_GRUPO)
   return (
     <div className="mt-6">
       <SectionTitle
         title="Pagamentos"
         action={
-          <Button variant="ghost" size="sm" onClick={() => onNav('minha-frequencia')}>
-            Ver frequência
-          </Button>
+          <span className="flex items-center gap-1">
+            {grupos > 1 && (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="Meses mais recentes"
+                  disabled={atual === 0}
+                  onClick={() => setGrupo(atual - 1)}
+                >
+                  <IconChevronLeft size={14} />
+                </Button>
+                <span className="text-xs text-gray-500 tabular-nums">
+                  {visiveis.length > 1 ? `${inicio + 1}–${inicio + visiveis.length}` : inicio + 1}{' '}
+                  de {lancados.length}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="Meses anteriores"
+                  disabled={atual === grupos - 1}
+                  onClick={() => setGrupo(atual + 1)}
+                >
+                  <IconChevronRight size={14} />
+                </Button>
+              </>
+            )}
+            <Button variant="ghost" size="sm" onClick={() => onNav('minha-frequencia')}>
+              Ver frequência
+            </Button>
+          </span>
         }
       />
       {lancados.length === 0 ? (
         <EmptyState compact title="Nenhum mês lançado ainda" />
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {lancados.map((mes) => (
+          {visiveis.map((mes) => (
             <Card key={mes.mes_referencia} className="p-4!">
               <div className="text-xs text-gray-500 capitalize">
                 {formatarMesCurto(mes.mes_referencia)}
@@ -573,6 +616,7 @@ export default function MinhaBolsaPage({ onNav }) {
   const [erro, setErro] = useState('')
   const [versao, setVersao] = useState(0)
   const [desligando, setDesligando] = useState(false)
+  const [aba, setAba] = useState('atual')
 
   useEffect(() => {
     let ativo = true
@@ -638,10 +682,34 @@ export default function MinhaBolsaPage({ onNav }) {
   if (!dados) return <Carregando texto="Carregando sua bolsa..." />
 
   const { vinculo } = dados
+  const anteriores = dados.finalizados ?? []
+  const abas =
+    anteriores.length > 0 ? (
+      <Tabs
+        value={aba}
+        onChange={setAba}
+        tabs={[
+          { id: 'atual', label: 'Bolsa atual' },
+          { id: 'anteriores', label: 'Anteriores', count: anteriores.length },
+        ]}
+      />
+    ) : null
+
+  if (aba === 'anteriores' && anteriores.length > 0) {
+    return (
+      <>
+        <PageHeader title="Minha bolsa" />
+        {abas}
+        <BolsasAnteriores vinculos={anteriores} pedidos={dados.pedidos} />
+      </>
+    )
+  }
+
   if (!vinculo) {
     return (
       <>
         <PageHeader title="Minha bolsa" />
+        {abas}
         <EmptyState
           icon={<IconAward />}
           title="Você ainda não tem uma bolsa ativa"
@@ -652,7 +720,6 @@ export default function MinhaBolsaPage({ onNav }) {
             </Button>
           }
         />
-        <BolsasFinalizadas vinculos={dados.finalizados ?? []} pedidos={dados.pedidos} />
       </>
     )
   }
@@ -663,6 +730,7 @@ export default function MinhaBolsaPage({ onNav }) {
   return (
     <>
       <PageHeader title="Minha bolsa" badge={<StatusPill status={vinculo.status} />} />
+      {abas}
 
       <PendenciasDoTermo vinculo={vinculo} dadosTermo={dados.dadosTermo} />
 
@@ -711,8 +779,6 @@ export default function MinhaBolsaPage({ onNav }) {
         onPedir={() => setDesligando(true)}
         onAtualizado={recarregar}
       />
-
-      <BolsasFinalizadas vinculos={dados.finalizados ?? []} pedidos={dados.pedidos} />
 
       {desligando && (
         <PedidoDesligamentoModal
