@@ -214,8 +214,8 @@ function CartaoInscricao({
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="text-xs text-gray-500">{inscricao.projeto_titulo}</div>
-          <div className="text-[15px] font-semibold text-gray-900">
+          <div className="text-[15px] font-semibold text-gray-900">{inscricao.projeto_titulo}</div>
+          <div className="text-xs text-gray-500">
             {inscricao.bolsa_modalidade} · {inscricao.bolsa_carga_horaria_semanal}h ·{' '}
             {formatarMoeda(inscricao.bolsa_valor_mensal)}
           </div>

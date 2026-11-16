@@ -37,7 +37,7 @@ function GrupoDaBolsa({ grupo, onSolicitar }) {
       acoes={[
         {
           label: 'Solicitar lançamento',
-          variant: 'accent',
+          variant: 'primary',
           onClick: () => onSolicitar(grupo, pendencia),
         },
       ]}
@@ -157,7 +157,10 @@ export default function PendenciasAreaPage() {
 
   return (
     <>
-      <PageHeader title="Relatório de Pendências" />
+      <PageHeader
+        title="Pendências"
+        description="O que está atrasado na área, agrupado por tipo."
+      />
 
       {erro && <Alert tone="error">{erro}</Alert>}
 

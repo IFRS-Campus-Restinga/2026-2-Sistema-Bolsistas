@@ -77,7 +77,7 @@ export default function MovimentacoesBolsistasPage() {
         acoes={[
           {
             label: 'Tomar ciência',
-            variant: 'accent',
+            variant: 'outline',
             onClick: () => tomarCiencia(tipo, item.id),
           },
         ]}
@@ -105,7 +105,10 @@ export default function MovimentacoesBolsistasPage() {
 
   return (
     <>
-      <PageHeader title="Desligamentos e Cancelamentos" />
+      <PageHeader
+        title="Movimentações"
+        description="Entradas e saídas de bolsistas na área. Você só precisa tomar ciência; inclui vínculos diretos."
+      />
       {erro && <Alert tone="error">{erro}</Alert>}
 
       <section className="mb-8">

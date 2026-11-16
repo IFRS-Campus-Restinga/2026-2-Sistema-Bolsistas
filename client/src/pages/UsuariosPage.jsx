@@ -11,6 +11,7 @@ import {
   FormActions,
   DataTable,
   PageHeader,
+  IconPlus,
 } from '../components'
 import { useConfirm } from '../components/useConfirm'
 import { useToast } from '../components/useToast'
@@ -299,7 +300,10 @@ export default function UsuariosPage({ filtroStatus = null }) {
       <div className="flex flex-col gap-10">
         {/* ── Usuários ── */}
         <section>
-          <PageHeader title="Usuários" />
+          <PageHeader
+            title="Usuários"
+            description="Contas sincronizadas com o HUB. Ative, desative e defina e-mails de coordenação de área."
+          />
           {erroUsuarios && <p className="text-base text-red-600">{erroUsuarios}</p>}
           {!erroUsuarios && (
             <DataTable
@@ -317,7 +321,7 @@ export default function UsuariosPage({ filtroStatus = null }) {
             title="E-mails de Coordenadores de Área"
             action={
               <Button variant="primary" onClick={abrirModalNovoEmail}>
-                + Adicionar
+                <IconPlus size={14} /> Adicionar
               </Button>
             }
           />
@@ -366,9 +370,7 @@ export default function UsuariosPage({ filtroStatus = null }) {
           )}
           {erroSalvarUsuario && <Alert tone="error">{erroSalvarUsuario}</Alert>}
           <FormActions>
-            <Button variant="danger" onClick={fecharModalUsuario}>
-              Cancelar
-            </Button>
+            <Button onClick={fecharModalUsuario}>Cancelar</Button>
             {usuarioSelecionado.role === 'COORDENADOR_AREA' && (
               <Button
                 variant="primary"
@@ -413,9 +415,7 @@ export default function UsuariosPage({ filtroStatus = null }) {
           </FormField>
           {erroSalvarEmail && <Alert tone="error">{erroSalvarEmail}</Alert>}
           <FormActions>
-            <Button variant="danger" onClick={fecharModalEmail}>
-              Cancelar
-            </Button>
+            <Button onClick={fecharModalEmail}>Cancelar</Button>
             <Button
               variant="primary"
               onClick={salvarEmail}

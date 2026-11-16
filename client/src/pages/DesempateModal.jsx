@@ -79,7 +79,7 @@ export default function DesempateModal({ bolsaId, empatados, onSalvo, onFechar }
         <Button variant="outline" onClick={onFechar} disabled={salvando}>
           Cancelar
         </Button>
-        <Button variant="accent" onClick={salvar} loading={salvando}>
+        <Button variant="primary" onClick={salvar} loading={salvando}>
           Salvar ordem
         </Button>
       </FormActions>

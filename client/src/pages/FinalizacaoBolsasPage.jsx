@@ -151,7 +151,7 @@ export default function FinalizacaoBolsasPage() {
       <AcoesCell
         key="ciencia"
         ocupado={registrando === bolsa.id}
-        acoes={[{ label: 'Tomar ciência', variant: 'accent', onClick: () => tomarCiencia(bolsa) }]}
+        acoes={[{ label: 'Tomar ciência', variant: 'outline', onClick: () => tomarCiencia(bolsa) }]}
       />
     ),
   ])
@@ -172,7 +172,10 @@ export default function FinalizacaoBolsasPage() {
 
   return (
     <>
-      <PageHeader title="Finalização de Bolsas" />
+      <PageHeader
+        title="Finalização de bolsas"
+        description="Os coordenadores de projeto fazem a finalização. Aqui você toma ciência e acompanha o andamento."
+      />
 
       {erro && <Alert tone="error">{erro}</Alert>}
 

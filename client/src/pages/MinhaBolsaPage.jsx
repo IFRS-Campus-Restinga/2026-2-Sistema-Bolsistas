@@ -21,6 +21,8 @@ import {
   StatusPill,
   TextInput,
   useToast,
+  IconEye,
+  useVisualizador,
 } from '../components'
 import { formatarData, formatarDataHora } from '../utils/dataHora'
 import { MODALIDADE_LABEL } from '../utils/bolsa'
@@ -205,6 +207,7 @@ function EnvioDoTermo({ vinculo, onEnviado }) {
 }
 
 function CartaoTermo({ vinculo, dadosTermo, onAtualizado }) {
+  const [visualizar, visualizador] = useVisualizador()
   const [editandoDados, setEditandoDados] = useState(false)
   const termo = vinculo.termo
   const pendente = vinculo.status === 'AGUARDANDO_TERMO'
@@ -217,8 +220,18 @@ function CartaoTermo({ vinculo, dadosTermo, onAtualizado }) {
         <div className="flex items-center gap-2.5 rounded-lg bg-emerald-50/70 px-3 py-2.5 text-[13px] text-emerald-800">
           <IconCheckCircle size={16} /> Termo assinado enviado
         </div>
-        <Button size="sm" className="mt-3" onClick={() => abrir(termo.arquivo_assinado_url)}>
-          <IconDownload size={14} /> Baixar termo final
+        <Button
+          size="sm"
+          className="mt-3"
+          onClick={() =>
+            visualizar({
+              label: 'Termo de compromisso',
+              fileName: termo.nome_original_assinado || 'termo_compromisso.pdf',
+              url: termo.arquivo_assinado_url,
+            })
+          }
+        >
+          <IconFileText size={14} /> Ver termo
         </Button>
       </>
     )
@@ -290,6 +303,7 @@ function CartaoTermo({ vinculo, dadosTermo, onAtualizado }) {
     <Card>
       <SectionTitle title="Termo de compromisso" />
       {conteudo}
+      {visualizador}
     </Card>
   )
 }
@@ -381,6 +395,7 @@ function CartaoDadosBancarios({ dados, onNav }) {
 }
 
 function CartaoRelatorio({ vinculo, onEnviado }) {
+  const [visualizar, visualizador] = useVisualizador()
   const toast = useToast()
   const [arquivo, setArquivo] = useState(null)
   const [enviando, setEnviando] = useState(false)
@@ -428,11 +443,16 @@ function CartaoRelatorio({ vinculo, onEnviado }) {
           </div>
 
           {relatorio.modelo && (
-            <a
-              href={relatorio.modelo}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-3 flex w-full items-center gap-2.5 rounded-controle border border-gray-200 px-3 py-2 text-left no-underline hover:bg-gray-50"
+            <button
+              type="button"
+              onClick={() =>
+                visualizar({
+                  label: 'Modelo de relatório final',
+                  fileName: relatorio.nome_original_modelo || 'modelo de relatório',
+                  url: relatorio.modelo,
+                })
+              }
+              className="mt-3 flex w-full cursor-pointer items-center gap-2.5 rounded-controle border border-gray-200 bg-white px-3 py-2 text-left hover:bg-gray-50"
             >
               <IconFileText size={16} className="text-gray-400" />
               <span className="min-w-0 flex-1">
@@ -443,16 +463,26 @@ function CartaoRelatorio({ vinculo, onEnviado }) {
                   {relatorio.nome_original_modelo || 'modelo de relatório'}
                 </span>
               </span>
-              <IconDownload size={15} className="text-gray-400" />
-            </a>
+              <IconEye size={15} className="text-gray-400" />
+            </button>
           )}
 
           {relatorio.arquivo && (
             <p className="mt-2 text-xs text-gray-500">
               Enviado em {formatarDataHora(relatorio.enviado_em)}:{' '}
-              <a href={relatorio.arquivo} target="_blank" rel="noopener noreferrer">
+              <button
+                type="button"
+                className="cursor-pointer border-0 bg-transparent p-0 text-xs text-gray-700 underline"
+                onClick={() =>
+                  visualizar({
+                    label: 'Relatório final',
+                    fileName: relatorio.nome_original || 'relatório final',
+                    url: relatorio.arquivo,
+                  })
+                }
+              >
                 {relatorio.nome_original || 'relatório final'}
-              </a>
+              </button>
             </p>
           )}
 
@@ -489,6 +519,7 @@ function CartaoRelatorio({ vinculo, onEnviado }) {
           )}
         </>
       )}
+      {visualizador}
     </Card>
   )
 }
@@ -672,14 +703,14 @@ export default function MinhaBolsaPage({ onNav }) {
       <Card className="mb-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="text-xs text-gray-500">{vinculo.projeto_titulo}</div>
-            <div className="mt-0.5 text-xl font-semibold tracking-tight text-gray-900">
-              {vinculo.bolsa_modalidade} · {vinculo.carga_horaria_semanal}h semanais
+            <div className="text-xl font-semibold tracking-tight text-gray-900">
+              {vinculo.projeto_titulo}
             </div>
-            <div className="text-sm text-gray-500">
-              {MODALIDADE_LABEL[vinculo.bolsa_modalidade] ?? vinculo.bolsa_modalidade_display} ·
-              Coordenação: {vinculo.coordenador_nome}
+            <div className="mt-0.5 text-sm text-gray-500">
+              {vinculo.bolsa_modalidade} · {vinculo.carga_horaria_semanal}h semanais ·{' '}
+              {MODALIDADE_LABEL[vinculo.bolsa_modalidade] ?? vinculo.bolsa_modalidade_display}
             </div>
+            <div className="text-sm text-gray-500">Coordenação: {vinculo.coordenador_nome}</div>
           </div>
           <div className="text-right">
             <div className="text-xs text-gray-500">Valor mensal</div>

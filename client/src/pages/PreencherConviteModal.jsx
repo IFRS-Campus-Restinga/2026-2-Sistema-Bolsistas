@@ -347,17 +347,17 @@ export default function PreencherConviteModal({ convite, onFechar, onAtualizado,
       </label>
 
       <FormActions>
-        <Button variant="danger" onClick={fechar} disabled={processando}>
+        <Button onClick={fechar} disabled={processando}>
           Fechar
         </Button>
         {jaEnviado ? (
           <Button
-            variant="accent"
+            variant="primary"
             onClick={() => comBotao('salvar', salvarEFechar)}
             disabled={processando}
             loading={botaoCarregando === 'salvar'}
           >
-            Salvar Alterações
+            Salvar alterações
           </Button>
         ) : (
           <>
@@ -374,7 +374,7 @@ export default function PreencherConviteModal({ convite, onFechar, onAtualizado,
               onClick={pedirConfirmacaoEnvio}
               disabled={processando || !termosAceitos}
             >
-              Enviar Documentação
+              Enviar documentação
             </Button>
           </>
         )}

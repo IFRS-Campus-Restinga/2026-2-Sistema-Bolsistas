@@ -15,6 +15,7 @@ import {
   Tag,
   useConfirm,
   useToast,
+  useVisualizador,
 } from '../components'
 import { formatarData } from '../utils/dataHora'
 import { formatarMesCurto } from '../utils/mesReferencia'
@@ -71,6 +72,7 @@ export default function MeusBolsistasPage() {
   const [cancelando, setCancelando] = useState(null)
   const [rejeitando, setRejeitando] = useState(null)
   const [revisandoTermo, setRevisandoTermo] = useState(null)
+  const [visualizar, visualizador] = useVisualizador()
 
   useEffect(() => {
     let ativo = true
@@ -227,6 +229,7 @@ export default function MeusBolsistasPage() {
                   onLembrar={() => lembrarAluno(vinculo)}
                   onDesligar={() => setDesligando(vinculo)}
                   onCancelarVaga={() => setCancelando(vinculo)}
+                  onVerTermo={visualizar}
                 />
               ))}
             </div>
@@ -234,6 +237,7 @@ export default function MeusBolsistasPage() {
         </>
       )}
 
+      {visualizador}
       {revisandoTermo && (
         <RevisarTermoDrawer
           vinculo={revisandoTermo}
@@ -297,7 +301,14 @@ export default function MeusBolsistasPage() {
   )
 }
 
-function CartaoBolsista({ vinculo, onRevisarTermo, onLembrar, onDesligar, onCancelarVaga }) {
+function CartaoBolsista({
+  vinculo,
+  onRevisarTermo,
+  onLembrar,
+  onDesligar,
+  onCancelarVaga,
+  onVerTermo,
+}) {
   const desde = vinculo.data_inicio || vinculo.criado_em?.slice(0, 10)
   const termo = vinculo.termo
   return (
@@ -342,7 +353,14 @@ function CartaoBolsista({ vinculo, onRevisarTermo, onLembrar, onDesligar, onCanc
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => window.open(termo.arquivo_assinado_url, '_blank', 'noopener')}
+              onClick={() =>
+                onVerTermo({
+                  label: 'Termo de compromisso',
+                  fileName: termo.nome_original_assinado || 'termo_compromisso.pdf',
+                  url: termo.arquivo_assinado_url,
+                  owner: vinculo.aluno_nome,
+                })
+              }
             >
               Ver termo
             </Button>

@@ -130,7 +130,10 @@ export default function SolicitacoesBolsaPage() {
 
   return (
     <>
-      <PageHeader title="Solicitações de Bolsa" />
+      <PageHeader
+        title="Solicitações de bolsa"
+        description="Analise os pedidos dos coordenadores de projeto e consulte as decisões já tomadas."
+      />
 
       {erro && <Alert tone="error">{erro}</Alert>}
 
@@ -162,7 +165,7 @@ export default function SolicitacoesBolsaPage() {
               disabled={!justificativa.trim()}
               loading={enviando}
             >
-              Confirmar Rejeição
+              Confirmar rejeição
             </Button>
           </FormActions>
         </Modal>

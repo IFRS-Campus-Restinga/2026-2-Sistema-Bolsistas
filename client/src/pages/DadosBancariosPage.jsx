@@ -146,7 +146,10 @@ export default function DadosBancariosPage() {
 
   return (
     <>
-      <PageHeader title="Dados Bancários" />
+      <PageHeader
+        title="Dados bancários"
+        description="A conta deve estar no seu nome (CPF do bolsista)."
+      />
 
       <p className="max-w-[760px]">
         Estes dados são obrigatórios antes que o Coordenador de Projeto possa indicá-lo como titular
@@ -252,7 +255,7 @@ export default function DadosBancariosPage() {
           </FormField>
 
           <FormActions>
-            <Button type="submit" variant="accent" loading={salvando}>
+            <Button type="submit" variant="primary" loading={salvando}>
               {cadastroExistente ? 'Atualizar' : 'Salvar'}
             </Button>
           </FormActions>

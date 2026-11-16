@@ -123,16 +123,16 @@ export default function ConvidarBolsistaModal({ bolsa, onFechar, onCriado }) {
       )}
 
       <FormActions>
-        <Button variant="danger" onClick={onFechar} disabled={enviando}>
+        <Button onClick={onFechar} disabled={enviando}>
           Cancelar
         </Button>
         <Button
-          variant="accent"
+          variant="primary"
           onClick={enviarConvite}
           disabled={!alunoSelecionado}
           loading={enviando}
         >
-          Enviar Convite
+          Enviar convite
         </Button>
       </FormActions>
     </Modal>

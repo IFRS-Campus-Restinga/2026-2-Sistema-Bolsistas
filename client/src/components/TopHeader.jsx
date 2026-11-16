@@ -113,6 +113,7 @@ function MenuDaConta({ name, role, initials, items, onLogout }) {
  *   campus       — nome do campus ("Campus Restinga")
  *   section      — título da seção da sidebar da tab atual (opcional)
  *   page         — nome da tab atual
+ *   detail       — nível extra (ex.: o projeto aberto), opcional
  *   name, role, initials — dados do usuário logado
  *   accountItems — atalhos do menu do avatar [{ id, label, icon?, hint?, onClick }]
  *   onLogout     — "Voltar ao HUB" no menu do avatar
@@ -122,6 +123,7 @@ export function TopHeader({
   campus,
   section,
   page,
+  detail,
   name,
   role,
   initials,
@@ -142,7 +144,15 @@ export function TopHeader({
         {page && (
           <>
             <IconChevronRight size={14} className="text-gray-300" />
-            <span className="truncate font-medium text-gray-900">{page}</span>
+            <span className={`truncate ${detail ? 'text-gray-400' : 'font-medium text-gray-900'}`}>
+              {page}
+            </span>
+          </>
+        )}
+        {detail && (
+          <>
+            <IconChevronRight size={14} className="text-gray-300" />
+            <span className="truncate font-medium text-gray-900">{detail}</span>
           </>
         )}
       </div>

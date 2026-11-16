@@ -105,8 +105,10 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-[13px] font-medium text-gray-900">
-                          {inscricao.bolsa_modalidade} · {inscricao.bolsa_carga_horaria_semanal}h ·{' '}
                           {inscricao.projeto_titulo}
+                        </div>
+                        <div className="text-xs text-gray-500">
+                          {inscricao.bolsa_modalidade} · {inscricao.bolsa_carga_horaria_semanal}h
                         </div>
                         <Prazo
                           dias={inscricao.prazo_recurso.dias}
@@ -136,9 +138,13 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
               {(recursos ?? []).map((recurso) => (
                 <Card key={recurso.id}>
                   <div className="mb-3 flex items-start justify-between gap-3">
-                    <div className="text-[13px] font-medium text-gray-900">
-                      {recurso.bolsa_modalidade} · {recurso.bolsa_carga_horaria_semanal}h ·{' '}
-                      {recurso.projeto_titulo}
+                    <div>
+                      <div className="text-[13px] font-medium text-gray-900">
+                        {recurso.projeto_titulo}
+                      </div>
+                      <div className="text-xs text-gray-500">
+                        {recurso.bolsa_modalidade} · {recurso.bolsa_carga_horaria_semanal}h
+                      </div>
                     </div>
                     <StatusPill status={situacao(recurso.status)} />
                   </div>

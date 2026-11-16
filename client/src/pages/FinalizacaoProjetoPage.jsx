@@ -17,6 +17,7 @@ import {
   Tabs,
   useConfirm,
   useToast,
+  useVisualizador,
 } from '../components'
 import { formatarData, formatarDataHora } from '../utils/dataHora'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
@@ -53,7 +54,7 @@ function AcaoDoBolsista({ vinculo, encerrada, onSolicitar, onAvaliar }) {
   return <span className="text-xs text-gray-400">Sem ações disponíveis</span>
 }
 
-function CartaoBolsa({ bolsa, onFinalizar, onSolicitar, onAvaliar }) {
+function CartaoBolsa({ bolsa, onFinalizar, onSolicitar, onAvaliar, onVer }) {
   const encerrada = bolsa.status === 'ENCERRADA'
   const vencida =
     !encerrada && bolsa.dias_ate_fim_vigencia !== null && bolsa.dias_ate_fim_vigencia < 0
@@ -62,11 +63,10 @@ function CartaoBolsa({ bolsa, onFinalizar, onSolicitar, onAvaliar }) {
     <Card padded={false}>
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
         <div>
+          <div className="text-[15px] font-semibold text-gray-900">{bolsa.projeto_titulo}</div>
           <div className="text-xs text-gray-500">
-            {bolsa.projeto_titulo} · <span className="font-mono">{bolsa.edital_ano_codigo}</span>
-          </div>
-          <div className="text-[15px] font-semibold text-gray-900">
-            {bolsa.modalidade} · {bolsa.carga_horaria_semanal}h
+            {bolsa.modalidade} · {bolsa.carga_horaria_semanal}h ·{' '}
+            <span className="font-mono">{bolsa.edital_ano_codigo}</span>
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-gray-500">
             {bolsa.data_inicio_vigencia
@@ -124,26 +124,38 @@ function CartaoBolsa({ bolsa, onFinalizar, onSolicitar, onAvaliar }) {
                     <StatusPill label="Fora do prazo" tone="warning" size="sm" />
                   )}
                   {relatorio?.modelo && (
-                    <a
-                      href={relatorio.modelo}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-1 text-xs text-gray-500 no-underline hover:text-gray-900"
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onVer({
+                          label: 'Modelo de relatório final',
+                          fileName: relatorio.nome_original_modelo || 'modelo',
+                          url: relatorio.modelo,
+                          owner: vinculo.aluno_nome,
+                        })
+                      }
+                      className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-xs text-gray-500 hover:text-gray-900"
                     >
                       <IconFileText size={13} />
                       modelo
-                    </a>
+                    </button>
                   )}
                   {relatorio?.arquivo && relatorio.situacao !== 'AGUARDANDO_AVALIACAO' && (
-                    <a
-                      href={relatorio.arquivo}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-1 text-xs text-gray-500 no-underline hover:text-gray-900"
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onVer({
+                          label: 'Relatório final',
+                          fileName: relatorio.nome_original || 'relatório',
+                          url: relatorio.arquivo,
+                          owner: vinculo.aluno_nome,
+                        })
+                      }
+                      className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-xs text-gray-500 hover:text-gray-900"
                     >
                       <IconFileText size={13} />
                       relatório
-                    </a>
+                    </button>
                   )}
                 </span>
                 <span className="w-56 text-right">
@@ -195,6 +207,7 @@ export default function FinalizacaoProjetoPage() {
   const [avaliando, setAvaliando] = useState(null)
   const [solicitando, setSolicitando] = useState(null)
   const [versao, setVersao] = useState(0)
+  const [visualizar, visualizador] = useVisualizador()
 
   useEffect(() => {
     let ativo = true
@@ -277,11 +290,13 @@ export default function FinalizacaoProjetoPage() {
               onFinalizar={() => finalizar(bolsa)}
               onSolicitar={setSolicitando}
               onAvaliar={setAvaliando}
+              onVer={visualizar}
             />
           ))}
         </div>
       )}
 
+      {visualizador}
       {solicitando && (
         <SolicitarRelatorioModal
           vinculo={solicitando}
