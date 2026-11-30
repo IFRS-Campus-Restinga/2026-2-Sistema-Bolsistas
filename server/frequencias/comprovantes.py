@@ -2,7 +2,7 @@
 
 from django.utils import timezone
 
-from .models import CRITERIOS_FREQUENCIA, StatusPagamento
+from .models import StatusPagamento, TipoPergunta
 
 RODAPE = "Documento gerado eletronicamente pelo Sistema de Bolsistas."
 
@@ -72,7 +72,7 @@ def dados_do_comprovante_frequencia(frequencia):
     vinculo = frequencia.vinculo
     bolsa = vinculo.bolsa
     perfil = getattr(vinculo.aluno, "perfil_aluno", None)
-    avaliados = frequencia.criterio_atividades is not None
+    respostas = frequencia.respostas or []
     return {
         "titulo": (
             "Comprovante de autorização de pagamento"
@@ -95,15 +95,28 @@ def dados_do_comprovante_frequencia(frequencia):
             {"rotulo": "Projeto", "valor": bolsa.projeto.titulo},
             {"rotulo": "Mês de referência", "valor": f"{frequencia.mes_referencia:%m/%Y}"},
             {"rotulo": "Prazo", "valor": situacao_do_prazo(frequencia)},
+            *(
+                [
+                    {
+                        "rotulo": "Documento anexado",
+                        "valor": frequencia.nome_original_anexo or "anexo",
+                    }
+                ]
+                if frequencia.anexo
+                else []
+            ),
         ],
-        "checklist": (
-            [
-                {"rotulo": rotulo, "ok": bool(getattr(frequencia, campo))}
-                for campo, rotulo in CRITERIOS_FREQUENCIA
-            ]
-            if avaliados
-            else []
-        ),
+        # Perguntas de sim ou não do formulário da área; as demais vão como respostas.
+        "checklist": [
+            {"rotulo": resposta["texto"], "ok": resposta["resposta"] == "SIM"}
+            for resposta in respostas
+            if resposta["tipo"] == TipoPergunta.SIM_NAO
+        ],
+        "observacoes": [
+            {"titulo": resposta["texto"], "texto": resposta["resposta"]}
+            for resposta in respostas
+            if resposta["tipo"] != TipoPergunta.SIM_NAO
+        ],
         "observacao": {
             "titulo": "Observações" if frequencia.registrada else "Justificativa",
             "texto": frequencia.observacoes,

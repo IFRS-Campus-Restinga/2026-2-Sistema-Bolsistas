@@ -5,6 +5,7 @@ from rest_framework.exceptions import ValidationError
 from bolsas.models import STATUS_BOLSA_FINALIZADOS, StatusBolsa
 from notificacoes.services import Destino, Notificacao, coordenadores_da_bolsa
 
+from .encerramento import abrir_processo, vagas_reservadas
 from .models import (
     CancelamentoVaga,
     OrigemVinculo,
@@ -96,9 +97,11 @@ def atualizar_status_preenchimento(bolsa):
         return bolsa
 
     capacidade = capacidade_efetiva(bolsa)
+    # A vaga de um desligamento sem destino definido continua reservada (#575).
+    ocupadas = quantidade_vinculos_ocupantes(bolsa) + vagas_reservadas(bolsa)
     if capacidade == 0:
         novo_status = StatusBolsa.CANCELADA
-    elif quantidade_vinculos_ocupantes(bolsa) >= capacidade:
+    elif ocupadas >= capacidade:
         novo_status = StatusBolsa.PREENCHIDA
     else:
         novo_status = StatusBolsa.EM_SELECAO
@@ -109,7 +112,8 @@ def atualizar_status_preenchimento(bolsa):
 
 
 def efetivar_desligamento(solicitacao, responsavel):
-    """Desliga o vínculo e conclui a solicitação na mesma transação da view."""
+    """Desliga o vínculo e conclui a solicitação na mesma transação da view. O vínculo e o
+    pagamento se encerram agora; abrem-se as etapas de encerramento (#575)."""
     vinculo = solicitacao.vinculo
     agora = timezone.now()
 
@@ -129,6 +133,8 @@ def efetivar_desligamento(solicitacao, responsavel):
             "notificada_area_em",
         ]
     )
+
+    abrir_processo(solicitacao, responsavel)
 
     bolsa = vinculo.bolsa
     Notificacao.para(coordenadores_da_bolsa(bolsa)).aviso().titulo("Bolsista desligado").mensagem(

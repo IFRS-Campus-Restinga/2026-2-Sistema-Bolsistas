@@ -1,5 +1,8 @@
 from datetime import timedelta
+from tempfile import TemporaryDirectory
 
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -646,6 +649,54 @@ class EdicaoEditalAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.edital.refresh_from_db()
         self.assertEqual(self.edital.status, Edital.Status.ENCERRADO)
+
+
+class ModeloTermoDesligamentoTests(APITestCase):
+    """#575: o modelo do termo de desligamento fica no edital."""
+
+    def setUp(self):
+        coordenador = Usuario.objects.create_user(
+            username="area_termo", email="termo@example.com", role=Usuario.Role.COORDENADOR_AREA
+        )
+        self.client.force_authenticate(user=coordenador)
+        self.edital = Edital.objects.create(
+            nome="Edital",
+            ano_codigo="2026-009",
+            link_documento_oficial="https://example.com/edital.pdf",
+            status=Edital.Status.EM_VIGOR,
+        )
+        pasta = TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        media = override_settings(MEDIA_ROOT=pasta.name)
+        media.enable()
+        self.addCleanup(media.disable)
+        self.url_modelo = reverse(
+            "editais:modelo-termo-desligamento", kwargs={"pk": self.edital.pk}
+        )
+
+    def test_envia_baixa_e_remove_o_modelo(self):
+        invalido = self.client.post(
+            self.url_modelo,
+            {"arquivo": SimpleUploadedFile("termo.exe", b"x")},
+            format="multipart",
+        )
+        enviado = self.client.post(
+            self.url_modelo,
+            {"arquivo": SimpleUploadedFile("termo.docx", b"conteudo")},
+            format="multipart",
+        )
+        arquivo = self.client.get(
+            reverse("editais:modelo-termo-desligamento-arquivo", kwargs={"pk": self.edital.pk})
+        )
+        b"".join(arquivo.streaming_content)
+        arquivo.close()
+        removido = self.client.delete(self.url_modelo)
+
+        self.assertEqual(invalido.status_code, 400)
+        self.assertEqual(enviado.status_code, 200, enviado.data)
+        self.assertEqual(enviado.data["modelo_termo_desligamento"]["nome"], "termo.docx")
+        self.assertEqual(arquivo.status_code, 200)
+        self.assertIsNone(removido.data["modelo_termo_desligamento"])
 
 
 class ValoresBolsaEditalAPITests(APITestCase):

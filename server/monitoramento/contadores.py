@@ -7,10 +7,11 @@ correspondente, para o número bater com o que a tela mostra.
 from accounts.models import Aluno, Usuario
 from bolsas.models import Bolsa, StatusBolsa, TipoBolsa
 from bolsistas.models import (
-    CancelamentoVaga,
+    DocumentoCancelamento,
     RelatorioFinal,
     SituacaoRelatorio,
     SolicitacaoDesligamento,
+    StatusCancelamento,
     StatusSolicitacaoDesligamento,
     StatusVinculo,
 )
@@ -70,7 +71,11 @@ def _coordenador_area(usuario):
     desligamentos = SolicitacaoDesligamento.objects.filter(
         status=StatusSolicitacaoDesligamento.APROVADA, ciencia_area_em__isnull=True, **da_area
     )
-    cancelamentos = CancelamentoVaga.objects.filter(ciencia_area_em__isnull=True, **da_area)
+    # Documentos de cancelamento aguardando a avaliação da área (#575).
+    cancelamentos = DocumentoCancelamento.objects.filter(
+        status=StatusCancelamento.PENDENTE,
+        processo__solicitacao__vinculo__bolsa__coordenador_area__usuario=usuario,
+    )
     return {
         "solicitacoes": Bolsa.objects.filter(tipo__in=tipos, status=StatusBolsa.SOLICITADA).count(),
         "movimentacoes": desligamentos.count()

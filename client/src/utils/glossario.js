@@ -62,6 +62,10 @@ export const GLOSSARIO = {
     termo: 'Termo de compromisso',
     def: 'Documento gerado pelo sistema que o bolsista assina e envia. Sem ele os pagamentos não são liberados.',
   },
+  termoDesligamento: {
+    termo: 'Termo de desligamento',
+    def: 'Documento que encerra formalmente o vínculo. Segue o fluxo do termo de compromisso: o bolsista assina e envia, o coordenador do projeto revisa e envia o termo final.',
+  },
   relatorioFinal: {
     termo: 'Relatório final',
     def: 'Relatório de atividades que o bolsista envia ao fim da vigência. O coordenador do projeto emite o parecer.',
@@ -98,8 +102,16 @@ export const GLOSSARIO = {
     termo: 'Arquivado',
     def: 'Edital encerrado que foi tirado das listas. Aparece só ao marcar "Mostrar arquivados".',
   },
+  formularioFrequencia: {
+    termo: 'Formulário de frequência',
+    def: 'Perguntas que a coordenação de área define para o lançamento mensal. As perguntas que decidem o pagamento deixam o mês sem pagamento se a resposta for "Não".',
+  },
   bloqueioNovaBolsa: {
     termo: 'Pendências',
-    def: 'Bolsa vencida não finalizada, relatório final sem parecer ou termo de compromisso pendente em qualquer um dos seus projetos impedem solicitar uma nova bolsa.',
+    def: 'Bolsa vencida não finalizada, frequência sem lançamento após o prazo, relatório final sem parecer ou não enviado por bolsista desligado e termo de desligamento não finalizado, em qualquer um dos seus projetos, impedem solicitar uma nova bolsa. A coordenação de área pode liberar cada pendência.',
+  },
+  liberacao: {
+    termo: 'Liberação',
+    def: 'A coordenação de área resolve uma pendência no lugar de quem deveria agir, com justificativa obrigatória. Fica registrada na auditoria e o coordenador do projeto é avisado.',
   },
 }

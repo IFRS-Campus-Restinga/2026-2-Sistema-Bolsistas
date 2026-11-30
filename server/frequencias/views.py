@@ -2,21 +2,40 @@ from datetime import timedelta
 from io import BytesIO
 
 from django.db import transaction
-from django.http import HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import generics, status
+from rest_framework import generics, serializers, status
 from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import Usuario
-from accounts.permissions import IsAluno, IsCoordenadorArea, IsCoordenadorProjeto
+from accounts.permissions import (
+    IsAdministrador,
+    IsAluno,
+    IsCoordenadorArea,
+    IsCoordenadorProjeto,
+)
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria
 from auditoria.services import registrar_log
-from bolsistas.models import VinculoBolsista
-from bolsistas.regras import MOTIVO_BOLSA_ENCERRADA, bolsa_aceita_acompanhamento
+from bolsas.models import Bolsa, StatusBolsa, TipoBolsa
+from bolsistas.encerramento import etapas
+from bolsistas.models import (
+    ProcessoDesligamento,
+    SituacaoRelatorio,
+    StatusVinculo,
+    VinculoBolsista,
+)
+from bolsistas.regras import (
+    MOTIVO_BOLSA_ENCERRADA,
+    bolsa_aceita_acompanhamento,
+    bolsas_vencidas,
+    relatorio_do_vinculo,
+)
+from bolsistas.services import atualizar_status_preenchimento
 from editais.models import Edital
 from notificacoes.services import (
     Destino,
@@ -24,9 +43,26 @@ from notificacoes.services import (
     coordenador_do_projeto,
     coordenadores_da_bolsa,
 )
+from server.validators import validar_upload
 
 from .comprovantes import dados_do_comprovante_frequencia
-from .models import Frequencia, SolicitacaoFrequencia, StatusPagamento
+from .formulario import (
+    EXTENSOES_MODELO,
+    FormularioSerializer,
+    area_da_bolsa,
+    formulario_da_area,
+    formulario_do_vinculo,
+    representar_formulario,
+    respostas_do_lancamento,
+)
+from .models import (
+    FormularioFrequencia,
+    Frequencia,
+    LiberacaoPendencia,
+    SolicitacaoFrequencia,
+    StatusPagamento,
+    TipoLiberacao,
+)
 from .regras import frequencia_pendente, meses_do_vinculo, motivo_bloqueio_lancamento
 from .serializers import (
     CriacaoSolicitacaoFrequenciaSerializer,
@@ -101,6 +137,12 @@ class FrequenciasDoMesView(APIView):
             )
             for vinculo in vinculos
         ]
+        formularios = {}
+        for vinculo, linha in zip(vinculos, linhas, strict=True):
+            area = area_da_bolsa(vinculo.bolsa)
+            if area not in formularios:
+                formularios[area] = representar_formulario(formulario_da_area(area), request)
+            linha["formulario"] = formularios[area]
         return Response({"mes": f"{mes:%Y-%m}", "bolsistas": linhas})
 
 
@@ -112,6 +154,7 @@ class LancarFrequenciaView(APIView):
     """
 
     permission_classes = [IsAuthenticated, IsCoordenadorProjeto]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     @transaction.atomic
     def post(self, request):
@@ -128,22 +171,32 @@ class LancarFrequenciaView(APIView):
         if motivo:
             raise ValidationError({"detail": motivo})
 
+        formulario = formulario_do_vinculo(vinculo)
+        respostas, registrada, erros = respostas_do_lancamento(formulario, dados["respostas"])
+        if erros:
+            raise ValidationError({"respostas": erros})
+        anexo = dados.get("anexo")
+        if formulario.documento_modelo and formulario.documento_obrigatorio and not anexo:
+            raise ValidationError({"anexo": ["Anexe o documento de frequência preenchido."]})
+        if not registrada and not dados["observacoes"]:
+            raise ValidationError(
+                {"observacoes": ["Justifique as respostas que não autorizam o pagamento."]}
+            )
+
         solicitacoes = SolicitacaoFrequencia.objects.filter(
             vinculo=vinculo, mes_referencia=mes, atendida_em__isnull=True
         )
         fora_do_prazo = frequencia_pendente(vinculo, mes, None)
         solicitada = solicitacoes.exists()
         aguarda_area = fora_do_prazo and not solicitada
-        registrada = dados["registrada"]
         agora = timezone.now()
 
         frequencia = Frequencia(
             vinculo=vinculo,
             mes_referencia=mes,
             registrada=registrada,
-            criterio_atividades=dados["criterio_atividades"],
-            criterio_horas=dados["criterio_horas"],
-            criterio_desempenho=dados["criterio_desempenho"],
+            respostas=respostas,
+            nome_original_anexo=anexo.name if anexo else "",
             observacoes=dados["observacoes"],
             lancada_por=request.user,
             fora_do_prazo=fora_do_prazo,
@@ -151,6 +204,8 @@ class LancarFrequenciaView(APIView):
         )
         if not aguarda_area:
             _decidir_pagamento(frequencia, request.user, agora)
+        if anexo:
+            frequencia.anexo.save(anexo.name, anexo, save=False)
         frequencia.save()
         solicitacoes.update(atendida_em=agora)
 
@@ -546,3 +601,318 @@ class MinhasFrequenciasView(APIView):
 
     def get(self, request):
         return Response(historico_do_aluno(request.user))
+
+
+class FormularioDaAreaView(APIView):
+    """A coordenação de área consulta e edita o formulário de frequência da sua área."""
+
+    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+
+    def _formulario(self, request):
+        return formulario_da_area(request.user.perfil_coordenador_area.tipo_area)
+
+    def get(self, request):
+        return Response(representar_formulario(self._formulario(request), request))
+
+    @transaction.atomic
+    def put(self, request):
+        formulario = self._formulario(request)
+        serializer = FormularioSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        dados = serializer.validated_data
+        if dados["documento_obrigatorio"] and not formulario.documento_modelo:
+            raise ValidationError(
+                {
+                    "documento_obrigatorio": [
+                        "Envie o documento modelo antes de torná-lo obrigatório."
+                    ]
+                }
+            )
+        formulario.perguntas = dados["perguntas"]
+        formulario.documento_obrigatorio = dados["documento_obrigatorio"]
+        formulario.atualizado_por = request.user
+        formulario.save()
+        registrar_log(
+            usuario=request.user,
+            acao=AcaoAuditoria.ATUALIZACAO,
+            entidade=EntidadeAuditoria.FREQUENCIA,
+            entidade_id=formulario.area,
+            descricao=(
+                f"Formulário de frequência da área {formulario.get_area_display()} atualizado "
+                f"({len(formulario.perguntas)} perguntas)."
+            ),
+        )
+        return Response(representar_formulario(formulario, request))
+
+
+class ModeloDoFormularioView(APIView):
+    """Documento modelo da área: enviar (substitui o anterior) ou remover."""
+
+    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def _formulario(self, request):
+        return formulario_da_area(request.user.perfil_coordenador_area.tipo_area)
+
+    @transaction.atomic
+    def post(self, request):
+        arquivo = request.FILES.get("arquivo")
+        if not arquivo:
+            raise ValidationError({"arquivo": ["Envie o documento modelo."]})
+        arquivo = validar_upload(arquivo, EXTENSOES_MODELO)
+        formulario = self._formulario(request)
+        anterior = formulario.documento_modelo.name
+        formulario.documento_modelo.save(arquivo.name, arquivo, save=False)
+        formulario.nome_original_modelo = arquivo.name
+        formulario.atualizado_por = request.user
+        formulario.save()
+        if anterior and anterior != formulario.documento_modelo.name:
+            formulario.documento_modelo.storage.delete(anterior)
+        return Response(representar_formulario(formulario, request))
+
+    @transaction.atomic
+    def delete(self, request):
+        formulario = self._formulario(request)
+        if formulario.documento_modelo:
+            formulario.documento_modelo.delete(save=False)
+        formulario.nome_original_modelo = ""
+        formulario.documento_obrigatorio = False
+        formulario.atualizado_por = request.user
+        formulario.save()
+        return Response(representar_formulario(formulario, request))
+
+
+class ArquivoDoModeloView(APIView):
+    """Baixa o documento modelo de uma área (coordenadores e administrador)."""
+
+    permission_classes = [
+        IsAuthenticated,
+        IsCoordenadorProjeto | IsCoordenadorArea | IsAdministrador,
+    ]
+
+    def get(self, request, area):
+        formulario = FormularioFrequencia.objects.filter(area=area.upper()).first()
+        if formulario is None or not formulario.documento_modelo:
+            raise Http404("A área não tem documento modelo.")
+        return _arquivo(formulario.documento_modelo, formulario.nome_original_modelo)
+
+
+class AnexoDaFrequenciaView(APIView):
+    """Documento anexado ao lançamento: coordenador do projeto, área da bolsa e admin."""
+
+    permission_classes = [
+        IsAuthenticated,
+        IsCoordenadorProjeto | IsCoordenadorArea | IsAdministrador,
+    ]
+
+    def get(self, request, pk):
+        usuario = request.user
+        if usuario.role == Usuario.Role.COORDENADOR_PROJETO:
+            vinculos = vinculos_do_coordenador(usuario)
+        elif usuario.role == Usuario.Role.COORDENADOR_AREA:
+            vinculos = vinculos_da_area(usuario)
+        else:
+            vinculos = VinculoBolsista.objects.all()
+        frequencia = get_object_or_404(Frequencia.com_anuladas.filter(vinculo__in=vinculos), pk=pk)
+        if not frequencia.anexo:
+            raise Http404("O lançamento não tem anexo.")
+        return _arquivo(frequencia.anexo, frequencia.nome_original_anexo)
+
+
+def _arquivo(campo, nome):
+    try:
+        aberto = campo.open("rb")
+    except (FileNotFoundError, OSError):
+        raise Http404("Arquivo não encontrado.") from None
+    return FileResponse(aberto, as_attachment=True, filename=nome or "documento")
+
+
+class LiberacaoSerializer(serializers.Serializer):
+    tipo = serializers.ChoiceField(choices=TipoLiberacao.choices)
+    vinculo = serializers.IntegerField(required=False)
+    solicitacao = serializers.IntegerField(required=False)
+    bolsa = serializers.IntegerField(required=False)
+    mes_referencia = MesReferenciaField(required=False)
+    pagar = serializers.BooleanField(required=False, allow_null=True, default=None)
+    justificativa = serializers.CharField(max_length=5000, trim_whitespace=True)
+
+    def validate(self, attrs):
+        exigidos = {
+            TipoLiberacao.FREQUENCIA: ["vinculo", "mes_referencia"],
+            TipoLiberacao.RELATORIO: ["vinculo"],
+            TipoLiberacao.TERMO_COMPROMISSO: ["vinculo"],
+            TipoLiberacao.TERMO_DESLIGAMENTO: ["solicitacao"],
+            TipoLiberacao.BOLSA_VENCIDA: ["bolsa"],
+        }[attrs["tipo"]]
+        faltando = {campo: "Obrigatório." for campo in exigidos if attrs.get(campo) is None}
+        if attrs["tipo"] == TipoLiberacao.FREQUENCIA and attrs.get("pagar") is None:
+            faltando["pagar"] = "Decida se o pagamento do mês é autorizado."
+        if faltando:
+            raise serializers.ValidationError(faltando)
+        return attrs
+
+
+class LiberarPendenciaView(APIView):
+    """A coordenação de área resolve uma pendência com justificativa (#576). Fica na
+    auditoria (ação Liberação) e o coordenador do projeto é avisado."""
+
+    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+
+    @transaction.atomic
+    def post(self, request):
+        serializer = LiberacaoSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        dados = serializer.validated_data
+        tipo = dados["tipo"]
+        liberacao = LiberacaoPendencia(
+            tipo=tipo, justificativa=dados["justificativa"], liberada_por=request.user
+        )
+        acao = {
+            TipoLiberacao.FREQUENCIA: self._frequencia,
+            TipoLiberacao.RELATORIO: self._relatorio,
+            TipoLiberacao.TERMO_COMPROMISSO: self._termo_compromisso,
+            TipoLiberacao.TERMO_DESLIGAMENTO: self._termo_desligamento,
+            TipoLiberacao.BOLSA_VENCIDA: self._bolsa_vencida,
+        }[tipo]
+        entidade, entidade_id, descricao, bolsa = acao(request, dados, liberacao)
+        liberacao.save()
+        registrar_log(
+            usuario=request.user,
+            acao=AcaoAuditoria.LIBERACAO,
+            entidade=entidade,
+            entidade_id=entidade_id,
+            descricao=f"{descricao} Justificativa: {liberacao.justificativa}",
+        )
+        Notificacao.para(bolsa.projeto.coordenador_projeto.usuario).info().titulo(
+            "Pendência liberada pela coordenação de área"
+        ).mensagem(f"{descricao} Justificativa: {liberacao.justificativa}").destino(
+            Destino.PROJETO_BOLSISTAS
+        ).enviar()
+        return Response(
+            {"id": liberacao.pk, "tipo": tipo, "descricao": descricao},
+            status=status.HTTP_201_CREATED,
+        )
+
+    def _vinculo(self, request, pk):
+        return get_object_or_404(vinculos_da_area(request.user).select_for_update(), pk=pk)
+
+    def _frequencia(self, request, dados, liberacao):
+        vinculo = self._vinculo(request, dados["vinculo"])
+        mes = dados["mes_referencia"]
+        existente = Frequencia.objects.filter(vinculo=vinculo, mes_referencia=mes).first()
+        if mes not in meses_do_vinculo(vinculo) or not frequencia_pendente(vinculo, mes, existente):
+            raise ValidationError({"detail": "Este mês não está pendente de lançamento."})
+        agora = timezone.now()
+        frequencia = Frequencia(
+            vinculo=vinculo,
+            mes_referencia=mes,
+            registrada=dados["pagar"],
+            observacoes=liberacao.justificativa,
+            lancada_por=request.user,
+            fora_do_prazo=True,
+        )
+        _decidir_pagamento(frequencia, request.user, agora)
+        frequencia.save()
+        SolicitacaoFrequencia.objects.filter(
+            vinculo=vinculo, mes_referencia=mes, atendida_em__isnull=True
+        ).update(atendida_em=agora)
+        _avisar_aluno(frequencia)
+        liberacao.vinculo = vinculo
+        liberacao.frequencia = frequencia
+        liberacao.mes_referencia = mes
+        liberacao.pagar = dados["pagar"]
+        pagamento = "autorizado" if dados["pagar"] else "não autorizado"
+        return (
+            EntidadeAuditoria.FREQUENCIA,
+            frequencia.pk,
+            f"{_descricao(vinculo, mes)} lançada pela coordenação de área; pagamento {pagamento}.",
+            vinculo.bolsa,
+        )
+
+    def _relatorio(self, request, dados, liberacao):
+        vinculo = self._vinculo(request, dados["vinculo"])
+        relatorio = relatorio_do_vinculo(vinculo)
+        if relatorio is not None and relatorio.situacao == SituacaoRelatorio.APROVADO:
+            raise ValidationError({"detail": "O relatório final já foi aprovado."})
+        if vinculo.liberacoes.filter(tipo=TipoLiberacao.RELATORIO).exists():
+            raise ValidationError({"detail": "O relatório final já foi liberado."})
+        liberacao.vinculo = vinculo
+        return (
+            EntidadeAuditoria.RELATORIO_FINAL,
+            relatorio.pk if relatorio else vinculo.pk,
+            f"Relatório final de {vinculo.aluno.nome} dispensado pela coordenação de área.",
+            vinculo.bolsa,
+        )
+
+    def _termo_compromisso(self, request, dados, liberacao):
+        vinculo = self._vinculo(request, dados["vinculo"])
+        if vinculo.status != StatusVinculo.AGUARDANDO_TERMO:
+            raise ValidationError({"detail": "Este vínculo não está aguardando o termo."})
+        vinculo.status = StatusVinculo.ATIVO
+        if vinculo.data_inicio is None:
+            vinculo.data_inicio = timezone.localdate()
+        vinculo.save(update_fields=["status", "data_inicio"])
+        atualizar_status_preenchimento(vinculo.bolsa)
+        Notificacao.para(vinculo.aluno).sucesso().titulo("Vínculo efetivado").mensagem(
+            f"A coordenação de área dispensou o termo de compromisso do projeto "
+            f'"{vinculo.bolsa.projeto.titulo}". Seu vínculo está ativo.'
+        ).destino(Destino.ALUNO_MINHA_BOLSA).enviar()
+        liberacao.vinculo = vinculo
+        return (
+            EntidadeAuditoria.BOLSA,
+            vinculo.bolsa_id,
+            f"Termo de compromisso de {vinculo.aluno.nome} dispensado pela coordenação de "
+            "área; vínculo efetivado.",
+            vinculo.bolsa,
+        )
+
+    def _termo_desligamento(self, request, dados, liberacao):
+        processo = get_object_or_404(
+            ProcessoDesligamento.objects.select_related("solicitacao__vinculo__aluno"),
+            solicitacao_id=dados["solicitacao"],
+            solicitacao__vinculo__in=vinculos_da_area(request.user),
+        )
+        if etapas(processo)["termo"] not in ("ALUNO", "COORDENADOR"):
+            raise ValidationError({"detail": "O termo de desligamento já foi concluído."})
+        vinculo = processo.solicitacao.vinculo
+        liberacao.processo = processo
+        liberacao.vinculo = vinculo
+        return (
+            EntidadeAuditoria.DESLIGAMENTO,
+            processo.solicitacao_id,
+            f"Termo de desligamento de {vinculo.aluno.nome} dispensado pela coordenação de área.",
+            vinculo.bolsa,
+        )
+
+    def _bolsa_vencida(self, request, dados, liberacao):
+        area = request.user.perfil_coordenador_area.tipo_area
+        bolsas = Bolsa.objects.filter(
+            pk=dados["bolsa"], tipo__in=[area, TipoBolsa.INDISSOCIAVEL]
+        ).select_for_update()
+        vencidas = [bolsa for bolsa, _ in bolsas_vencidas(bolsas)]
+        if not vencidas:
+            raise ValidationError({"detail": "Esta bolsa não está vencida."})
+        bolsa = vencidas[0]
+        agora = timezone.now()
+        bolsa.status = StatusBolsa.ENCERRADA
+        bolsa.finalizada_em = agora
+        bolsa.finalizada_por = request.user
+        bolsa.ciencia_finalizacao_em = agora
+        bolsa.ciencia_finalizacao_por = request.user
+        bolsa.save(
+            update_fields=[
+                "status",
+                "finalizada_em",
+                "finalizada_por",
+                "ciencia_finalizacao_em",
+                "ciencia_finalizacao_por",
+            ]
+        )
+        liberacao.bolsa = bolsa
+        return (
+            EntidadeAuditoria.BOLSA,
+            bolsa.pk,
+            f"Bolsa {bolsa.modalidade} {bolsa.carga_horaria_semanal}h do projeto "
+            f'"{bolsa.projeto.titulo}" encerrada pela coordenação de área.',
+            bolsa,
+        )

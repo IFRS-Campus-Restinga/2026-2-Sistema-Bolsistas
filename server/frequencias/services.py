@@ -5,21 +5,23 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
-from bolsas.models import StatusBolsa, TipoBolsa
+from bolsas.models import Bolsa, StatusBolsa, TipoBolsa
 from bolsistas.comprovantes import protocolo_do_desligamento
+from bolsistas.encerramento import etapas
 from bolsistas.models import (
     OrigemDesligamento,
+    ProcessoDesligamento,
     SituacaoRelatorio,
     SolicitacaoDesligamento,
     StatusSolicitacaoDesligamento,
     StatusVinculo,
     VinculoBolsista,
 )
-from bolsistas.regras import relatorio_do_vinculo
+from bolsistas.regras import bolsas_vencidas, relatorio_do_vinculo
 from editais.models import Edital
 
 from .comprovantes import declaracao_texto, situacao_do_prazo
-from .models import Frequencia, SolicitacaoFrequencia
+from .models import Frequencia, SolicitacaoFrequencia, TipoLiberacao
 from .regras import (
     SituacaoNaArea,
     frequencia_pendente,
@@ -192,11 +194,34 @@ def planilha_da_area(edital, mes, linhas):
 
 
 def _relatorio_pendente(vinculo, hoje):
-    """Relatório final não enviado e com o prazo do edital vencido; None quando em dia."""
-    prazo = vinculo.bolsa.edital.data_entrega_relatorios
-    if vinculo.status != StatusVinculo.ATIVO or prazo is None or hoje <= prazo:
+    """Relatório final pendente; None quando em dia ou liberado pela área (#576). Conta o
+    relatório sem parecer, o do bolsista desligado não enviado e o do ativo não enviado
+    depois do prazo do edital."""
+    if vinculo.liberacoes.filter(tipo=TipoLiberacao.RELATORIO).exists():
         return None
     relatorio = relatorio_do_vinculo(vinculo)
+    prazo = vinculo.bolsa.edital.data_entrega_relatorios
+    base = {
+        "vinculo_id": vinculo.id,
+        "aluno_nome": vinculo.aluno.nome,
+        "prazo": _formatar_data(prazo) if prazo else None,
+    }
+    if relatorio is not None and relatorio.situacao == SituacaoRelatorio.AGUARDANDO_AVALIACAO:
+        return {
+            **base,
+            "situacao": relatorio.situacao,
+            "situacao_display": "Enviado, aguarda o parecer do coordenador",
+        }
+    if vinculo.status == StatusVinculo.DESLIGADO:
+        if relatorio is not None and relatorio.aceita_envio:
+            return {
+                **base,
+                "situacao": "DESLIGADO_NAO_ENVIADO",
+                "situacao_display": "Bolsista desligado(a) não enviou",
+            }
+        return None
+    if vinculo.status != StatusVinculo.ATIVO or prazo is None or hoje <= prazo:
+        return None
     if relatorio is None:
         situacao, rotulo = "NAO_SOLICITADO", "Não solicitado"
     elif relatorio.situacao == SituacaoRelatorio.SOLICITADO:
@@ -301,7 +326,14 @@ def pendencias_por_tipo(usuario, hoje=None):
     termos de compromisso pendentes, relatórios finais atrasados e pedidos de desligamento
     parados com o coordenador. Cada item traz o projeto e o coordenador."""
     hoje = hoje or timezone.localdate()
-    tipos = {"frequencias": [], "termos": [], "relatorios": [], "desligamentos": []}
+    tipos = {
+        "frequencias": [],
+        "termos": [],
+        "relatorios": [],
+        "termos_desligamento": [],
+        "bolsas_vencidas": [],
+        "desligamentos": [],
+    }
     for grupo in pendencias_da_area(usuario, hoje):
         projeto = {
             "bolsa_id": grupo["bolsa_id"],
@@ -333,6 +365,48 @@ def pendencias_por_tipo(usuario, hoje=None):
                     "Enviado, aguardando o coordenador" if enviado else "Não enviado pelo bolsista"
                 ),
                 "desde": vinculo.criado_em,
+            }
+        )
+
+    # Termos de desligamento não finalizados (#575), salvo os liberados.
+    processos = ProcessoDesligamento.objects.filter(
+        solicitacao__vinculo__in=vinculos_da_area(usuario),
+        solicitacao__status=StatusSolicitacaoDesligamento.APROVADA,
+    ).select_related(
+        "solicitacao__vinculo__aluno",
+        "solicitacao__vinculo__bolsa__projeto__coordenador_projeto__usuario",
+    )
+    for processo in processos:
+        etapa = etapas(processo)["termo"]
+        if etapa not in ("ALUNO", "COORDENADOR"):
+            continue
+        vinculo = processo.solicitacao.vinculo
+        tipos["termos_desligamento"].append(
+            {
+                "solicitacao_id": processo.solicitacao_id,
+                "vinculo_id": vinculo.id,
+                "aluno_nome": vinculo.aluno.nome,
+                "bolsa_id": vinculo.bolsa_id,
+                "projeto_titulo": vinculo.bolsa.projeto.titulo,
+                "coordenador_projeto_nome": vinculo.bolsa.projeto.coordenador_projeto.usuario.nome,
+                "protocolo": protocolo_do_desligamento(processo.solicitacao),
+                "situacao_display": (
+                    "Aguardando o bolsista" if etapa == "ALUNO" else "Aguardando o coordenador"
+                ),
+            }
+        )
+
+    area = usuario.perfil_coordenador_area.tipo_area
+    for bolsa, texto in bolsas_vencidas(
+        Bolsa.objects.filter(tipo__in=[area, TipoBolsa.INDISSOCIAVEL]), hoje
+    ):
+        tipos["bolsas_vencidas"].append(
+            {
+                "bolsa_id": bolsa.id,
+                "bolsa_rotulo": f"{bolsa.modalidade} · {bolsa.carga_horaria_semanal}h",
+                "projeto_titulo": bolsa.projeto.titulo,
+                "coordenador_projeto_nome": bolsa.projeto.coordenador_projeto.usuario.nome,
+                "situacao_display": texto,
             }
         )
     return tipos

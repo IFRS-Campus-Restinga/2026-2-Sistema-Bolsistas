@@ -21,6 +21,7 @@ import { MODALIDADE_LABEL } from '../utils/bolsa'
 import { formatarData, formatarDataHora } from '../utils/dataHora'
 import { formatarMoeda } from '../utils/formatarMoeda'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
+import ModeloTermoDesligamentoCard from './ModeloTermoDesligamentoCard'
 
 const MODALIDADES = ['BICT', 'BIDTI', 'BAT']
 const CARGAS = [8, 12, 16]
@@ -499,6 +500,14 @@ export default function EditalEditor({ editalId, onVoltar }) {
               <ErroDoCampo erros={errosCampos.dia_limite_frequencia} />
             </FormField>
           </Card>
+          {edital && (
+            <ModeloTermoDesligamentoCard
+              edital={edital}
+              bloqueado={bloqueado}
+              onAtualizado={setEdital}
+              onErro={setErro}
+            />
+          )}
           {edital && (
             <Card>
               <SectionTitle title="Histórico de prazos" />

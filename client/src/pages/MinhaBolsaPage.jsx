@@ -35,6 +35,7 @@ import { formatarMoeda } from '../utils/formatarMoeda'
 import { formatarMesCurto } from '../utils/mesReferencia'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 import { CartaoDesligamento, PedidoDesligamentoModal } from './DesligamentoAluno'
+import { EncerramentoAluno } from './EtapasDesligamento'
 
 const UM_DIA = 24 * 60 * 60 * 1000
 
@@ -344,7 +345,9 @@ function BolsasAnteriores({ vinculos, pedidos }) {
                 {item.bolsa_modalidade} · {item.carga_horaria_semanal}h · {item.edital_ano_codigo}
               </div>
             </div>
-            {item.status === 'DESLIGADO' ? (
+            {item.desligamento && !item.desligamento.etapas.concluido ? (
+              <StatusPill label="Em encerramento" tone="info" size="sm" />
+            ) : item.status === 'DESLIGADO' ? (
               <StatusPill status="DESLIGADO" size="sm" />
             ) : (
               <StatusPill label="Concluída" tone="success" size="sm" />
@@ -702,11 +705,23 @@ export default function MinhaBolsaPage({ onNav }) {
     )
   }
 
+  const encerramentos = anteriores
+    .filter((item) => item.desligamento && !item.desligamento.etapas.concluido)
+    .map((item) => (
+      <EncerramentoAluno
+        key={item.id}
+        vinculo={item}
+        onAtualizado={recarregar}
+        relatorio={<CartaoRelatorio vinculo={item} onEnviado={recarregar} />}
+      />
+    ))
+
   if (!vinculo) {
     return (
       <>
         <PageHeader title="Minha bolsa" />
         {abas}
+        {encerramentos}
         <EmptyState
           icon={<IconAward />}
           title="Você ainda não tem uma bolsa ativa"
@@ -728,6 +743,7 @@ export default function MinhaBolsaPage({ onNav }) {
     <>
       <PageHeader title="Minha bolsa" badge={<StatusPill status={vinculo.status} />} />
       {abas}
+      {encerramentos}
 
       <PendenciasDoTermo vinculo={vinculo} dadosTermo={dados.dadosTermo} />
 

@@ -1,15 +1,19 @@
+import json
 from datetime import date, datetime, timedelta
 from io import BytesIO
+from tempfile import TemporaryDirectory
 
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 from rest_framework.test import APITestCase
 
 from accounts.models import CoordenadorArea, CoordenadorProjeto, TipoArea, Usuario
-from auditoria.models import EntidadeAuditoria, LogAuditoria
+from auditoria.models import AcaoAuditoria, EntidadeAuditoria, LogAuditoria
 from bolsas.models import Bolsa, StatusBolsa
-from bolsistas.models import OrigemVinculo, StatusVinculo, VinculoBolsista
+from bolsistas.models import OrigemVinculo, RelatorioFinal, StatusVinculo, VinculoBolsista
 from editais.models import Edital
 from inscricoes.models import Inscricao, StatusInscricao
 from projetos.models import Projeto
@@ -87,16 +91,19 @@ class CenarioFrequencia(APITestCase):
         return vinculo
 
     def lancar(self, mes, registrada=True, observacoes="", vinculo=None, aceita=True):
-        """Avaliação do mês; registrada=False marca carga horária e desempenho como não."""
+        """Avaliação do mês pelo formulário padrão; registrada=False responde não à carga
+        horária e ao desempenho."""
         self.client.force_authenticate(self.coordenador)
         return self.client.post(
             reverse("frequencias:lancar"),
             {
                 "vinculo": (vinculo or self.vinculo).id,
                 "mes_referencia": f"{mes:%Y-%m}",
-                "criterio_atividades": True,
-                "criterio_horas": registrada,
-                "criterio_desempenho": registrada,
+                "respostas": [
+                    {"pergunta_id": "atividades", "resposta": "SIM"},
+                    {"pergunta_id": "horas", "resposta": "SIM" if registrada else "NAO"},
+                    {"pergunta_id": "desempenho", "resposta": "SIM" if registrada else "NAO"},
+                ],
                 "observacoes": observacoes,
                 "declaracao_aceita": aceita,
             },
@@ -156,7 +163,7 @@ class LancamentoFrequenciaTests(CenarioFrequencia):
         self.assertIn("autorizo, sob minha responsabilidade", comprovante["declaracao"]["texto"])
         self.assertTrue(LogAuditoria.objects.filter(entidade=EntidadeAuditoria.FREQUENCIA).exists())
 
-    def test_criterio_nao_atendido_nao_autoriza_o_pagamento(self):
+    def test_resposta_nao_que_decide_o_pagamento_nao_autoriza(self):
         resposta = self.lancar(meses_atras(0), registrada=False, observacoes="Faltou.")
 
         self.assertEqual(resposta.status_code, 201, resposta.data)
@@ -167,7 +174,7 @@ class LancamentoFrequenciaTests(CenarioFrequencia):
         declaracao = resposta.data["comprovante"]["declaracao"]["texto"]
         self.assertIn("não receberá o pagamento", declaracao)
 
-    def test_criterio_nao_atendido_exige_justificativa(self):
+    def test_resposta_que_nega_o_pagamento_exige_justificativa(self):
         resposta = self.lancar(meses_atras(0), registrada=False)
 
         self.assertEqual(resposta.status_code, 400)
@@ -390,7 +397,15 @@ class VisaoDaAreaTests(CenarioFrequencia):
 
         self.assertEqual(resposta.status_code, 200)
         self.assertEqual(
-            set(resposta.data), {"frequencias", "termos", "relatorios", "desligamentos"}
+            set(resposta.data),
+            {
+                "frequencias",
+                "termos",
+                "relatorios",
+                "termos_desligamento",
+                "bolsas_vencidas",
+                "desligamentos",
+            },
         )
         frequencias = resposta.data["frequencias"]
         self.assertEqual(frequencias[0]["coordenador_projeto_nome"], "Coordenador")
@@ -433,3 +448,305 @@ class ExportacaoEHistoricoTests(CenarioFrequencia):
     def test_somente_aluno_acessa_historico(self):
         self.client.force_authenticate(self.coordenador)
         self.assertEqual(self.client.get(reverse("frequencias:minhas")).status_code, 403)
+
+
+class FormularioPorAreaTests(CenarioFrequencia):
+    """#574: cada área define as perguntas do lançamento e o documento modelo."""
+
+    def setUp(self):
+        super().setUp()
+        pasta = TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        media = override_settings(MEDIA_ROOT=pasta.name)
+        media.enable()
+        self.addCleanup(media.disable)
+
+    def salvar_formulario(self, perguntas, obrigatorio=False):
+        self.client.force_authenticate(self.area)
+        return self.client.put(
+            reverse("frequencias:formulario"),
+            {"perguntas": perguntas, "documento_obrigatorio": obrigatorio},
+            format="json",
+        )
+
+    def test_area_comeca_com_as_tres_perguntas_padrao(self):
+        self.client.force_authenticate(self.area)
+
+        resposta = self.client.get(reverse("frequencias:formulario"))
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(
+            [p["id"] for p in resposta.data["perguntas"]], ["atividades", "horas", "desempenho"]
+        )
+        self.assertTrue(all(p["decide_pagamento"] for p in resposta.data["perguntas"]))
+
+    def test_area_define_perguntas_e_o_lancamento_segue_o_formulario(self):
+        salvo = self.salvar_formulario(
+            [
+                {
+                    "id": "acoes",
+                    "texto": "As ações foram feitas?",
+                    "tipo": "SIM_NAO",
+                    "decide_pagamento": True,
+                },
+                {"id": "reunioes", "texto": "Foi às reuniões?", "tipo": "SIM_NAO"},
+                {"id": "resumo", "texto": "Resumo do mês", "tipo": "TEXTO", "obrigatoria": False},
+                {
+                    "id": "producao",
+                    "texto": "Produção",
+                    "tipo": "ESCOLHA",
+                    "opcoes": ["Nenhuma", "Relatório"],
+                },
+            ]
+        )
+        self.assertEqual(salvo.status_code, 200, salvo.data)
+
+        self.client.force_authenticate(self.coordenador)
+        resposta = self.client.post(
+            reverse("frequencias:lancar"),
+            {
+                "vinculo": self.vinculo.id,
+                "mes_referencia": f"{meses_atras(0):%Y-%m}",
+                "respostas": [
+                    {"pergunta_id": "acoes", "resposta": "SIM"},
+                    {"pergunta_id": "reunioes", "resposta": "NAO"},
+                    {"pergunta_id": "producao", "resposta": "Relatório"},
+                ],
+                "declaracao_aceita": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        frequencia = Frequencia.objects.get()
+        # "Não" numa pergunta que não decide o pagamento não tira o pagamento.
+        self.assertTrue(frequencia.registrada)
+        self.assertEqual(len(frequencia.respostas), 3)
+        comprovante = resposta.data["comprovante"]
+        self.assertEqual(len(comprovante["checklist"]), 2)
+        self.assertEqual(comprovante["observacoes"][0]["texto"], "Relatório")
+
+    def test_resposta_obrigatoria_e_opcao_invalida_sao_recusadas(self):
+        salvo = self.salvar_formulario(
+            [
+                {"id": "ok", "texto": "Ok?", "tipo": "SIM_NAO", "decide_pagamento": True},
+                {"id": "producao", "texto": "Produção", "tipo": "ESCOLHA", "opcoes": ["A", "B"]},
+            ]
+        )
+        self.assertEqual(salvo.status_code, 200, salvo.data)
+        self.client.force_authenticate(self.coordenador)
+
+        resposta = self.client.post(
+            reverse("frequencias:lancar"),
+            {
+                "vinculo": self.vinculo.id,
+                "mes_referencia": f"{meses_atras(0):%Y-%m}",
+                "respostas": [
+                    {"pergunta_id": "ok", "resposta": "SIM"},
+                    {"pergunta_id": "producao", "resposta": "C"},
+                ],
+                "declaracao_aceita": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(resposta.status_code, 400)
+        self.assertIn("producao", resposta.data["respostas"])
+
+    def test_formulario_invalido_e_recusado(self):
+        sem_perguntas = self.salvar_formulario([])
+        escolha_sem_opcoes = self.salvar_formulario(
+            [{"id": "x", "texto": "Escolha", "tipo": "ESCOLHA", "opcoes": ["Só uma"]}]
+        )
+        texto_que_decide = self.salvar_formulario(
+            [{"id": "x", "texto": "Texto", "tipo": "TEXTO", "decide_pagamento": True}]
+        )
+        obrigatorio_sem_modelo = self.salvar_formulario(
+            [{"id": "x", "texto": "Ok?", "tipo": "SIM_NAO", "decide_pagamento": True}],
+            obrigatorio=True,
+        )
+
+        for resposta in (
+            sem_perguntas,
+            escolha_sem_opcoes,
+            texto_que_decide,
+            obrigatorio_sem_modelo,
+        ):
+            self.assertEqual(resposta.status_code, 400)
+
+    def test_documento_obrigatorio_exige_anexo_no_lancamento(self):
+        self.client.force_authenticate(self.area)
+        enviado = self.client.post(
+            reverse("frequencias:formulario-modelo"),
+            {
+                "arquivo": SimpleUploadedFile(
+                    "relato.docx", b"conteudo", content_type="application/octet-stream"
+                )
+            },
+            format="multipart",
+        )
+        self.assertEqual(enviado.status_code, 200, enviado.data)
+        salvo = self.salvar_formulario(
+            [{"id": "x", "texto": "Ok?", "tipo": "SIM_NAO", "decide_pagamento": True}],
+            obrigatorio=True,
+        )
+        self.assertEqual(salvo.status_code, 200, salvo.data)
+        self.client.force_authenticate(self.coordenador)
+        corpo = {
+            "vinculo": self.vinculo.id,
+            "mes_referencia": f"{meses_atras(0):%Y-%m}",
+            "respostas": json.dumps([{"pergunta_id": "x", "resposta": "SIM"}]),
+            "declaracao_aceita": "true",
+        }
+
+        sem_anexo = self.client.post(reverse("frequencias:lancar"), corpo, format="multipart")
+        com_anexo = self.client.post(
+            reverse("frequencias:lancar"),
+            {
+                **corpo,
+                "anexo": SimpleUploadedFile(
+                    "relato.pdf", b"%PDF-1.4", content_type="application/pdf"
+                ),
+            },
+            format="multipart",
+        )
+        modelo = self.client.get(
+            reverse("frequencias:formulario-modelo-arquivo", kwargs={"area": "ENSINO"})
+        )
+
+        self.assertEqual(sem_anexo.status_code, 400)
+        self.assertIn("anexo", sem_anexo.data)
+        self.assertEqual(com_anexo.status_code, 201, com_anexo.data)
+        self.assertEqual(com_anexo.data["nome_original_anexo"], "relato.pdf")
+        self.assertEqual(modelo.status_code, 200)
+        b"".join(modelo.streaming_content)
+        modelo.close()
+
+    def test_lancamento_antigo_convertido_guarda_as_respostas(self):
+        # Os lançamentos anteriores ao formulário viram as três perguntas padrão.
+        from importlib import import_module
+
+        migracao = import_module("frequencias.migrations.0003_formulario_por_area")
+        self.assertEqual(
+            [pergunta_id for _, pergunta_id, _ in migracao.CRITERIOS],
+            ["atividades", "horas", "desempenho"],
+        )
+
+
+class LiberacaoPendenciaTests(CenarioFrequencia):
+    """#576: a coordenação de área resolve pendências com justificativa."""
+
+    def liberar(self, **dados):
+        self.client.force_authenticate(self.area)
+        return self.client.post(
+            reverse("frequencias:liberar-pendencia"),
+            {"justificativa": "Confirmado por e-mail com o coordenador.", **dados},
+            format="json",
+        )
+
+    def test_frequencia_atrasada_e_lancada_pela_area_com_a_decisao_do_pagamento(self):
+        mes = meses_atras(2)
+        sem_decisao = self.liberar(
+            tipo="FREQUENCIA", vinculo=self.vinculo.id, mes_referencia=f"{mes:%Y-%m}"
+        )
+        self.assertEqual(sem_decisao.status_code, 400)
+
+        resposta = self.liberar(
+            tipo="FREQUENCIA", vinculo=self.vinculo.id, mes_referencia=f"{mes:%Y-%m}", pagar=False
+        )
+
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        frequencia = Frequencia.objects.get(vinculo=self.vinculo, mes_referencia=mes)
+        self.assertFalse(frequencia.registrada)
+        self.assertEqual(frequencia.status_pagamento, StatusPagamento.NEGADO)
+        self.assertEqual(frequencia.lancada_por, self.area)
+        self.assertTrue(
+            LogAuditoria.objects.filter(
+                acao=AcaoAuditoria.LIBERACAO, entidade_id=str(frequencia.pk)
+            ).exists()
+        )
+        # O mês deixa de estar pendente.
+        repetida = self.liberar(
+            tipo="FREQUENCIA", vinculo=self.vinculo.id, mes_referencia=f"{mes:%Y-%m}", pagar=True
+        )
+        self.assertEqual(repetida.status_code, 400)
+
+    def test_frequencia_pendente_bloqueia_nova_bolsa_ate_a_liberacao(self):
+        from bolsistas.regras import pendencias_do_coordenador
+
+        self.assertTrue(
+            any("frequência" in texto for texto in pendencias_do_coordenador(self.coordenador))
+        )
+        # Libera todos os meses pendentes (os em dia são recusados com 400).
+        for mes in meses_do_vinculo(self.vinculo):
+            self.liberar(
+                tipo="FREQUENCIA",
+                vinculo=self.vinculo.id,
+                mes_referencia=f"{mes:%Y-%m}",
+                pagar=True,
+            )
+
+        self.assertFalse(
+            any("frequência" in texto for texto in pendencias_do_coordenador(self.coordenador))
+        )
+
+    def test_termo_de_compromisso_liberado_efetiva_o_vinculo(self):
+        VinculoBolsista.objects.filter(pk=self.vinculo.pk).update(
+            status=StatusVinculo.AGUARDANDO_TERMO
+        )
+
+        resposta = self.liberar(tipo="TERMO_COMPROMISSO", vinculo=self.vinculo.id)
+
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        self.vinculo.refresh_from_db()
+        self.assertEqual(self.vinculo.status, StatusVinculo.ATIVO)
+        self.assertEqual(
+            self.liberar(tipo="TERMO_COMPROMISSO", vinculo=self.vinculo.id).status_code, 400
+        )
+
+    def test_relatorio_liberado_sai_das_pendencias_e_exige_justificativa(self):
+        RelatorioFinal.objects.create(vinculo=self.vinculo, solicitado_por=self.coordenador)
+        VinculoBolsista.objects.filter(pk=self.vinculo.pk).update(status=StatusVinculo.DESLIGADO)
+        self.client.force_authenticate(self.area)
+        antes = self.client.get(reverse("frequencias:pendencias-area")).data["relatorios"]
+
+        sem_justificativa = self.liberar(
+            tipo="RELATORIO", vinculo=self.vinculo.id, justificativa=" "
+        )
+        resposta = self.liberar(tipo="RELATORIO", vinculo=self.vinculo.id)
+
+        self.assertEqual(len(antes), 1)
+        self.assertEqual(sem_justificativa.status_code, 400)
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        self.client.force_authenticate(self.area)
+        depois = self.client.get(reverse("frequencias:pendencias-area")).data["relatorios"]
+        self.assertEqual(depois, [])
+
+    def test_bolsa_vencida_e_encerrada_pela_area(self):
+        Bolsa.objects.filter(pk=self.bolsa.pk).update(data_fim_vigencia=meses_atras(1))
+
+        resposta = self.liberar(tipo="BOLSA_VENCIDA", bolsa=self.bolsa.id)
+
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        self.bolsa.refresh_from_db()
+        self.assertEqual(self.bolsa.status, StatusBolsa.ENCERRADA)
+        self.assertEqual(self.bolsa.finalizada_por, self.area)
+        self.assertEqual(self.liberar(tipo="BOLSA_VENCIDA", bolsa=self.bolsa.id).status_code, 400)
+
+    def test_outra_area_nao_libera(self):
+        outra = Usuario.objects.create_user(
+            username="outra",
+            email="outra@example.com",
+            nome="Outra",
+            role=Usuario.Role.COORDENADOR_AREA,
+        )
+        CoordenadorArea.objects.create(usuario=outra, tipo_area=TipoArea.PESQUISA)
+        self.client.force_authenticate(outra)
+
+        resposta = self.client.post(
+            reverse("frequencias:liberar-pendencia"),
+            {"tipo": "RELATORIO", "vinculo": self.vinculo.id, "justificativa": "Teste."},
+            format="json",
+        )
+
+        self.assertEqual(resposta.status_code, 404)

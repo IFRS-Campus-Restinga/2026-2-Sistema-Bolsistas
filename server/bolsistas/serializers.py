@@ -11,6 +11,7 @@ from .comprovantes import (
     declaracao_do_desligamento,
     protocolo_do_desligamento,
 )
+from .encerramento import processo_do_vinculo, representar_processo
 from .models import (
     EXTENSOES_MODELO_RELATORIO,
     EXTENSOES_RELATORIO,
@@ -275,6 +276,7 @@ class SolicitacaoDesligamentoSerializer(serializers.ModelSerializer):
     )
     protocolo = serializers.SerializerMethodField()
     comprovante = serializers.SerializerMethodField()
+    processo = serializers.SerializerMethodField()
 
     class Meta:
         model = SolicitacaoDesligamento
@@ -302,6 +304,7 @@ class SolicitacaoDesligamentoSerializer(serializers.ModelSerializer):
             "notificada_area_em",
             "ciencia_area_em",
             "comprovante",
+            "processo",
         ]
 
     def get_protocolo(self, solicitacao):
@@ -309,6 +312,10 @@ class SolicitacaoDesligamentoSerializer(serializers.ModelSerializer):
 
     def get_comprovante(self, solicitacao):
         return dados_do_comprovante_desligamento(solicitacao)
+
+    def get_processo(self, solicitacao):
+        processo = getattr(solicitacao, "processo", None)
+        return representar_processo(processo, self.context.get("request"))
 
 
 class CancelamentoVagaSerializer(serializers.ModelSerializer):
@@ -369,6 +376,7 @@ class MeuVinculoSerializer(serializers.ModelSerializer):
     termo_para_assinar_url = serializers.SerializerMethodField()
     pode_enviar_relatorio = serializers.SerializerMethodField()
     motivo_bloqueio = serializers.SerializerMethodField()
+    desligamento = serializers.SerializerMethodField()
 
     class Meta:
         model = VinculoBolsista
@@ -401,6 +409,7 @@ class MeuVinculoSerializer(serializers.ModelSerializer):
             "termo_para_assinar_url",
             "pode_enviar_relatorio",
             "motivo_bloqueio",
+            "desligamento",
         ]
 
     def get_termo(self, vinculo):
@@ -437,6 +446,9 @@ class MeuVinculoSerializer(serializers.ModelSerializer):
     def get_motivo_bloqueio(self, vinculo):
         return motivo_bloqueio_envio(vinculo)
 
+    def get_desligamento(self, vinculo):
+        return _desligamento(vinculo, self.context.get("request"))
+
 
 class VinculoDoCoordenadorSerializer(serializers.ModelSerializer):
     """Bolsista visto pelo coordenador do projeto, com a situação do relatório final."""
@@ -464,6 +476,7 @@ class VinculoDoCoordenadorSerializer(serializers.ModelSerializer):
     pode_solicitar_relatorio = serializers.SerializerMethodField()
     motivo_bloqueio_solicitacao = serializers.SerializerMethodField()
     vaga_cancelada = serializers.SerializerMethodField()
+    desligamento = serializers.SerializerMethodField()
 
     class Meta:
         model = VinculoBolsista
@@ -496,6 +509,7 @@ class VinculoDoCoordenadorSerializer(serializers.ModelSerializer):
             "pode_solicitar_relatorio",
             "motivo_bloqueio_solicitacao",
             "vaga_cancelada",
+            "desligamento",
         ]
 
     def get_aluno_periodo(self, vinculo):
@@ -538,6 +552,26 @@ class VinculoDoCoordenadorSerializer(serializers.ModelSerializer):
 
     def get_vaga_cancelada(self, vinculo):
         return getattr(vinculo, "cancelamento_vaga", None) is not None
+
+    def get_desligamento(self, vinculo):
+        return _desligamento(vinculo, self.context.get("request"))
+
+
+def _desligamento(vinculo, request):
+    """Etapas de encerramento do vínculo desligado (#575), com o motivo e o protocolo."""
+    if vinculo.status != StatusVinculo.DESLIGADO:
+        return None
+    processo = processo_do_vinculo(vinculo)
+    if processo is None:
+        return None
+    solicitacao = processo.solicitacao
+    return {
+        **representar_processo(processo, request),
+        "protocolo": protocolo_do_desligamento(solicitacao),
+        "motivo": solicitacao.motivo,
+        "origem": solicitacao.origem,
+        "efetivado_em": solicitacao.decidida_em,
+    }
 
 
 def _motivos_em_cache(serializer, bolsa):

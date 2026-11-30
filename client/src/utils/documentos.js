@@ -1,3 +1,5 @@
+import { arquivoFetch } from '../api'
+
 // Itens de conferência de cada tipo de documento, como no protótipo.
 const CHECKLIST_POR_TIPO = {
   HISTORICO_ESCOLAR: [
@@ -29,4 +31,16 @@ export function documentosParaViewer(documentos, dono) {
     motivoRecusa: documento.motivo_recusa,
     checklist: CHECKLIST_POR_TIPO[documento.tipo],
   }))
+}
+
+/** Baixa um arquivo protegido da API (modelo da área, anexo) com a sessão do usuário. */
+export async function baixarArquivo(url, nome) {
+  const response = await arquivoFetch(url)
+  if (!response.ok) throw new Error('Não foi possível baixar o arquivo.')
+  const endereco = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = endereco
+  link.download = nome
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(endereco), 1000)
 }

@@ -30,6 +30,7 @@ import {
   CartaoPedidoDesligamento,
   ConfirmarDesligamentoModal,
 } from './PedidoDesligamentoCoordenador'
+import { EncerramentoCoordenadorModal } from './EtapasDesligamento'
 import RevisarTermoDrawer from './RevisarTermoDrawer'
 
 const OCUPAM_VAGA = ['ATIVO', 'AGUARDANDO_TERMO']
@@ -78,7 +79,7 @@ export default function MeusBolsistasPage() {
   const [versao, setVersao] = useState(0)
   const [bolsaId, setBolsaId] = useState(null)
   const [desligando, setDesligando] = useState(null)
-  const [cancelando, setCancelando] = useState(null)
+  const [encerrandoId, setEncerrandoId] = useState(null)
   const [confirmando, setConfirmando] = useState(null)
   const [verComprovante, comprovante] = useComprovanteDesligamento()
   const [revisandoTermo, setRevisandoTermo] = useState(null)
@@ -117,6 +118,8 @@ export default function MeusBolsistasPage() {
   }, [versao])
 
   const recarregar = () => setVersao((n) => n + 1)
+  const encerrando =
+    vinculos.find((vinculo) => vinculo.id === encerrandoId && vinculo.desligamento) ?? null
   const comBolsistas = (bolsas ?? []).filter((bolsa) =>
     vinculos.some((vinculo) => vinculo.bolsa_id === bolsa.id)
   )
@@ -294,7 +297,7 @@ export default function MeusBolsistasPage() {
                   onRevisarTermo={() => setRevisandoTermo(vinculo)}
                   onLembrar={() => lembrarAluno(vinculo)}
                   onDesligar={() => setDesligando(vinculo)}
-                  onCancelarVaga={() => setCancelando(vinculo)}
+                  onEncerramento={() => setEncerrandoId(vinculo.id)}
                   onVerTermo={visualizar}
                 />
               ))}
@@ -317,7 +320,7 @@ export default function MeusBolsistasPage() {
       {desligando && (
         <MotivoModal
           title="Desligar bolsista"
-          description="A vaga volta a ficar aberta e a coordenação de área é notificada."
+          description="O vínculo e o pagamento terminam hoje. Depois vêm as etapas de encerramento: o termo de desligamento, o relatório final e o destino da vaga. A coordenação de área é notificada."
           label="Justificativa"
           confirmLabel="Desligar"
           onClose={() => setDesligando(null)}
@@ -332,22 +335,11 @@ export default function MeusBolsistasPage() {
           }}
         />
       )}
-      {cancelando && (
-        <MotivoModal
-          title="Cancelar vaga"
-          description="A vaga deixa de existir. A coordenação de área é notificada."
-          label="Justificativa"
-          confirmLabel="Cancelar vaga"
-          onClose={() => setCancelando(null)}
-          onConfirm={async (motivo) => {
-            await enviarMotivo(
-              `/vinculos/${cancelando.id}/cancelar-vaga/`,
-              motivo,
-              'Não foi possível cancelar a vaga.'
-            )
-            setCancelando(null)
-            toast({ message: 'Vaga cancelada.', tone: 'success' })
-          }}
+      {encerrando && (
+        <EncerramentoCoordenadorModal
+          vinculo={encerrando}
+          onFechar={() => setEncerrandoId(null)}
+          onAtualizado={recarregar}
         />
       )}
       {confirmando && (
@@ -371,7 +363,7 @@ function CartaoBolsista({
   onRevisarTermo,
   onLembrar,
   onDesligar,
-  onCancelarVaga,
+  onEncerramento,
   onVerTermo,
 }) {
   const desde = vinculo.data_inicio || vinculo.criado_em?.slice(0, 10)
@@ -387,6 +379,9 @@ function CartaoBolsista({
             {vinculo.origem === 'VINCULO_DIRETO' && <Tag>Vínculo direto</Tag>}
             {vinculo.vaga_cancelada && (
               <StatusPill status="CANCELADA" label="Vaga cancelada" size="sm" />
+            )}
+            {vinculo.desligamento && !vinculo.desligamento.etapas.concluido && (
+              <StatusPill label="Em encerramento" tone="info" size="sm" />
             )}
           </div>
           <div className="text-xs text-gray-500">
@@ -433,9 +428,15 @@ function CartaoBolsista({
               Ver termo
             </Button>
           )}
-          {vinculo.status === 'DESLIGADO' && !vinculo.vaga_cancelada && (
-            <Button size="sm" variant="ghost" onClick={onCancelarVaga}>
-              Cancelar vaga
+          {vinculo.desligamento && (
+            <Button
+              size="sm"
+              variant={vinculo.desligamento.etapas.concluido ? 'ghost' : 'primary'}
+              onClick={onEncerramento}
+            >
+              {vinculo.desligamento.etapas.concluido
+                ? 'Ver encerramento'
+                : 'Etapas do encerramento'}
             </Button>
           )}
           {vinculo.status !== 'DESLIGADO' && (

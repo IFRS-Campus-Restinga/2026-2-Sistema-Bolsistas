@@ -10,6 +10,7 @@ import {
   PageHeader,
   Select,
   StatusPill,
+  Tabs,
   useConfirm,
   useToast,
 } from '../components'
@@ -17,6 +18,7 @@ import { formatarData } from '../utils/dataHora'
 import { formatarMoeda } from '../utils/formatarMoeda'
 import { formatarMesCurto } from '../utils/mesReferencia'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
+import FormularioFrequenciaEditor from './FormularioFrequenciaEditor'
 import { ComprovantesDoMesModal } from './FrequenciaMensal'
 
 const MESES_NO_SELETOR = 6
@@ -52,6 +54,7 @@ export default function SituacaoFrequenciasPage() {
   const [versao, setVersao] = useState(0)
   const [comprovante, setComprovante] = useState(null)
   const [exportando, setExportando] = useState(false)
+  const [aba, setAba] = useState('lancamentos')
 
   useEffect(() => {
     let ativo = true
@@ -254,73 +257,92 @@ export default function SituacaoFrequenciasPage() {
     <>
       <PageHeader
         title="Frequências"
-        description="Situação mensal dos bolsistas da área por edital. Os pagamentos são decididos pelos coordenadores de projeto no lançamento; aqui você acompanha, cobra e autoriza lançamentos fora do prazo."
+        description="Situação mensal dos bolsistas da área por edital. Os pagamentos são decididos pelos coordenadores de projeto no lançamento, com o formulário que você define."
       />
-      {erro && <Alert tone="error">{erro}</Alert>}
-      <Card className="mb-4">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="w-80 max-w-full">
-            <FormField label="Edital" className="mb-0">
-              <Select
-                value={dados?.edital ?? ''}
-                onChange={(e) => filtrar('edital', e.target.value)}
-              >
-                {(dados?.editais ?? []).map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.ano_codigo} · {item.nome}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
+      <Tabs
+        value={aba}
+        onChange={setAba}
+        tabs={[
+          { id: 'lancamentos', label: 'Lançamentos' },
+          { id: 'formulario', label: 'Formulário de frequência' },
+        ]}
+      />
+      {aba === 'formulario' ? (
+        <FormularioFrequenciaEditor />
+      ) : (
+        <>
+          {erro && <Alert tone="error">{erro}</Alert>}
+          <Card className="mb-4">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="w-80 max-w-full">
+                <FormField label="Edital" className="mb-0">
+                  <Select
+                    value={dados?.edital ?? ''}
+                    onChange={(e) => filtrar('edital', e.target.value)}
+                  >
+                    {(dados?.editais ?? []).map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.ano_codigo} · {item.nome}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+              </div>
+              <div className="w-44">
+                <FormField label="Mês de referência" className="mb-0">
+                  <Select value={dados?.mes ?? ''} onChange={(e) => filtrar('mes', e.target.value)}>
+                    {meses.map((opcao) => (
+                      <option key={opcao} value={opcao}>
+                        {formatarMesCurto(opcao)}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+              </div>
+              <div className="ml-auto pb-2 text-right text-xs text-gray-500">
+                {edital?.dia_limite_frequencia
+                  ? `Dia-limite: dia ${edital.dia_limite_frequencia} do mês seguinte`
+                  : 'Edital sem dia-limite definido'}
+              </div>
+            </div>
+          </Card>
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {[['TODOS', 'Todos'], ...SITUACOES].map(([id, rotulo]) => {
+              const quantidade =
+                id === 'TODOS' ? linhas.length : linhas.filter((l) => l.situacao === id).length
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSituacao(id)}
+                  className={`cursor-pointer rounded-full border-0 px-3 py-1 text-xs font-medium transition-colors ${situacao === id ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 ring-1 ring-gray-200 hover:ring-gray-300'}`}
+                >
+                  {rotulo} · {quantidade}
+                </button>
+              )
+            })}
           </div>
-          <div className="w-44">
-            <FormField label="Mês de referência" className="mb-0">
-              <Select value={dados?.mes ?? ''} onChange={(e) => filtrar('mes', e.target.value)}>
-                {meses.map((opcao) => (
-                  <option key={opcao} value={opcao}>
-                    {formatarMesCurto(opcao)}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-          </div>
-          <div className="ml-auto pb-2 text-right text-xs text-gray-500">
-            {edital?.dia_limite_frequencia
-              ? `Dia-limite: dia ${edital.dia_limite_frequencia} do mês seguinte`
-              : 'Edital sem dia-limite definido'}
-          </div>
-        </div>
-      </Card>
-      <div className="mb-3 flex flex-wrap gap-1.5">
-        {[['TODOS', 'Todos'], ...SITUACOES].map(([id, rotulo]) => {
-          const quantidade =
-            id === 'TODOS' ? linhas.length : linhas.filter((l) => l.situacao === id).length
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setSituacao(id)}
-              className={`cursor-pointer rounded-full border-0 px-3 py-1 text-xs font-medium transition-colors ${situacao === id ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 ring-1 ring-gray-200 hover:ring-gray-300'}`}
+          <div className="mb-2 flex items-center justify-between">
+            <span role="status" className="text-[13px] text-gray-500">
+              {visiveis.length === 1 ? '1 bolsista' : `${visiveis.length} bolsistas`}
+            </span>
+            <Button
+              size="sm"
+              disabled={visiveis.length === 0}
+              loading={exportando}
+              onClick={exportar}
             >
-              {rotulo} · {quantidade}
-            </button>
-          )
-        })}
-      </div>
-      <div className="mb-2 flex items-center justify-between">
-        <span role="status" className="text-[13px] text-gray-500">
-          {visiveis.length === 1 ? '1 bolsista' : `${visiveis.length} bolsistas`}
-        </span>
-        <Button size="sm" disabled={visiveis.length === 0} loading={exportando} onClick={exportar}>
-          <IconDownload size={14} /> Exportar Excel
-        </Button>
-      </div>
-      <DataTable
-        columns={['Bolsista', 'Projeto · bolsa', 'Situação', 'Pagamento', 'Prazo', '']}
-        rows={rows}
-        loading={!dados && !erro}
-        emptyMessage="Nenhum bolsista nesta situação."
-      />
+              <IconDownload size={14} /> Exportar Excel
+            </Button>
+          </div>
+          <DataTable
+            columns={['Bolsista', 'Projeto · bolsa', 'Situação', 'Pagamento', 'Prazo', '']}
+            rows={rows}
+            loading={!dados && !erro}
+            emptyMessage="Nenhum bolsista nesta situação."
+          />
+        </>
+      )}
       {comprovante && (
         <ComprovantesDoMesModal
           vinculoId={comprovante.vinculo_id}

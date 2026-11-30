@@ -69,7 +69,7 @@ export function Comprovante({ dados }) {
       </dl>
       {dados.checklist?.length > 0 && (
         <div className="border-t border-dashed border-gray-200 px-5 py-3">
-          <div className="mb-1.5 text-xs text-gray-500">Critérios avaliados</div>
+          <div className="mb-1.5 text-xs text-gray-500">Respostas do formulário</div>
           <ul className="m-0 list-none space-y-1 p-0">
             {dados.checklist.map((criterio) => (
               <li

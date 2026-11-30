@@ -5,20 +5,19 @@ import {
   Button,
   Carregando,
   Comprovante,
+  FileField,
   IconCheckCircle,
+  IconDownload,
   IconXCircle,
   Modal,
+  Select,
+  TextArea,
 } from '../components'
 import { formatarData } from '../utils/dataHora'
 import { formatarMoeda } from '../utils/formatarMoeda'
 import { formatarMesCurto } from '../utils/mesReferencia'
+import { baixarArquivo } from '../utils/documentos'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
-
-const CRITERIOS = [
-  ['criterio_atividades', 'As atividades previstas para o mês foram cumpridas'],
-  ['criterio_horas', 'O bolsista cumpriu a carga horária semanal da bolsa'],
-  ['criterio_desempenho', 'O desempenho do bolsista no mês foi adequado'],
-]
 
 /** Comprovante vigente do mês e os anulados (meses reabertos pela coordenação de área). */
 export function ComprovantesDoMesModal({ vinculoId, mes, onFechar }) {
@@ -83,15 +82,15 @@ function Escolha({ valor, onChange }) {
     <span className="inline-flex shrink-0 rounded-lg border border-gray-200 p-0.5">
       <button
         type="button"
-        onClick={() => onChange(true)}
-        className={`${base} ${valor === true ? 'bg-emerald-600 text-white' : 'bg-transparent text-gray-600 hover:bg-gray-50'}`}
+        onClick={() => onChange('SIM')}
+        className={`${base} ${valor === 'SIM' ? 'bg-emerald-600 text-white' : 'bg-transparent text-gray-600 hover:bg-gray-50'}`}
       >
         Sim
       </button>
       <button
         type="button"
-        onClick={() => onChange(false)}
-        className={`${base} ${valor === false ? 'bg-red-600 text-white' : 'bg-transparent text-gray-600 hover:bg-gray-50'}`}
+        onClick={() => onChange('NAO')}
+        className={`${base} ${valor === 'NAO' ? 'bg-red-600 text-white' : 'bg-transparent text-gray-600 hover:bg-gray-50'}`}
       >
         Não
       </button>
@@ -99,25 +98,84 @@ function Escolha({ valor, onChange }) {
   )
 }
 
+/** Uma pergunta do formulário da área, no formato do seu tipo. */
+function Pergunta({ pergunta, valor, onChange }) {
+  const rotulo = (
+    <span className="text-[13px] text-gray-800">
+      {pergunta.texto}
+      {!pergunta.obrigatoria && <span className="text-gray-400"> (opcional)</span>}
+      {pergunta.decide_pagamento && (
+        <span className="ml-1.5 inline-block rounded bg-amber-50 px-1.5 py-0.5 text-2xs font-medium whitespace-nowrap text-amber-700">
+          decide o pagamento
+        </span>
+      )}
+    </span>
+  )
+  if (pergunta.tipo === 'SIM_NAO') {
+    return (
+      <li className="flex items-center justify-between gap-3 px-3 py-2.5">
+        {rotulo}
+        <Escolha valor={valor} onChange={onChange} />
+      </li>
+    )
+  }
+  return (
+    <li className="flex flex-col gap-1.5 px-3 py-2.5">
+      {rotulo}
+      {pergunta.tipo === 'ESCOLHA' ? (
+        <Select value={valor ?? ''} onChange={(e) => onChange(e.target.value)}>
+          <option value="">Escolha uma opção</option>
+          {pergunta.opcoes.map((opcao) => (
+            <option key={opcao} value={opcao}>
+              {opcao}
+            </option>
+          ))}
+        </Select>
+      ) : (
+        <TextArea
+          rows={2}
+          maxLength={2000}
+          value={valor ?? ''}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      )}
+    </li>
+  )
+}
+
 /**
- * Lançamento da frequência pelo coordenador do projeto, como no protótipo: três critérios
- * (Sim ou Não), resultado calculado (todos "Sim" = cumprida e pagamento autorizado),
- * justificativa obrigatória quando algum critério falha e declaração de responsabilidade.
+ * Lançamento da frequência pelo coordenador do projeto (#574): as perguntas vêm do formulário
+ * da área da bolsa; as de sim ou não que decidem o pagamento definem o resultado (um "Não" =
+ * não cumprida, sem pagamento, com justificativa obrigatória). A área pode pedir um documento
+ * preenchido a partir do modelo. Declaração de responsabilidade no fim.
  * `linha` é a do mês, como vem da API (`frequencias/?mes=`).
  */
 export function LancamentoFrequenciaModal({ linha, onFechar, onLancada }) {
+  const formulario = linha.formulario
+  const perguntas = formulario?.perguntas ?? []
   const [respostas, setRespostas] = useState({})
+  const [anexo, setAnexo] = useState(null)
   const [observacoes, setObservacoes] = useState('')
   const [aceite, setAceite] = useState(false)
   const [enviando, setEnviando] = useState(false)
   const [erro, setErro] = useState('')
-  const respondidos = CRITERIOS.every(([campo]) => respostas[campo] !== undefined)
-  const registrada = respondidos && CRITERIOS.every(([campo]) => respostas[campo])
+  const preenchida = (pergunta) => Boolean(String(respostas[pergunta.id] ?? '').trim())
+  const respondidos = perguntas.every((pergunta) => !pergunta.obrigatoria || preenchida(pergunta))
+  const registrada =
+    respondidos &&
+    perguntas.every(
+      (pergunta) =>
+        pergunta.tipo !== 'SIM_NAO' ||
+        !pergunta.decide_pagamento ||
+        respostas[pergunta.id] === 'SIM'
+    )
+  const anexoFaltando = Boolean(formulario?.modelo && formulario.documento_obrigatorio && !anexo)
   const solicitada = Boolean(linha.solicitada_em)
-  const podeConfirmar = respondidos && aceite && (registrada || observacoes.trim())
+  const podeConfirmar =
+    respondidos && !anexoFaltando && aceite && (registrada || observacoes.trim())
 
-  function responder(campo, valor) {
-    setRespostas((atuais) => ({ ...atuais, [campo]: valor }))
+  function responder(id, valor) {
+    setRespostas((atuais) => ({ ...atuais, [id]: valor }))
     setAceite(false)
   }
 
@@ -125,17 +183,24 @@ export function LancamentoFrequenciaModal({ linha, onFechar, onLancada }) {
     setEnviando(true)
     setErro('')
     try {
-      const response = await frequenciasFetch('/lancamentos/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          vinculo: linha.vinculo_id,
-          mes_referencia: linha.mes_referencia,
-          ...respostas,
-          observacoes,
-          declaracao_aceita: aceite,
-        }),
-      })
+      const corpo = new FormData()
+      corpo.append('vinculo', linha.vinculo_id)
+      corpo.append('mes_referencia', linha.mes_referencia)
+      corpo.append(
+        'respostas',
+        JSON.stringify(
+          perguntas
+            .filter((pergunta) => preenchida(pergunta))
+            .map((pergunta) => ({
+              pergunta_id: pergunta.id,
+              resposta: String(respostas[pergunta.id]).trim(),
+            }))
+        )
+      )
+      if (anexo) corpo.append('anexo', anexo)
+      corpo.append('observacoes', observacoes)
+      corpo.append('declaracao_aceita', aceite ? 'true' : 'false')
+      const response = await frequenciasFetch('/lancamentos/', { method: 'POST', body: corpo })
       const dados = await response.json().catch(() => null)
       if (!response.ok) throw new Error(mensagemDeErro(dados, 'Não foi possível lançar.'))
       onLancada(dados)
@@ -149,7 +214,7 @@ export function LancamentoFrequenciaModal({ linha, onFechar, onLancada }) {
   return (
     <Modal
       title="Lançar frequência"
-      description="Avalie o mês do bolsista. O resultado define o pagamento."
+      description="Avalie o mês do bolsista pelo formulário da área. O resultado define o pagamento."
       width={600}
       onClose={onFechar}
     >
@@ -181,15 +246,48 @@ export function LancamentoFrequenciaModal({ linha, onFechar, onLancada }) {
       )}
       {erro && <Alert tone="error">{erro}</Alert>}
 
-      <p className="mb-2 text-xs font-medium text-gray-500">Avaliação do mês</p>
+      <p className="mb-2 text-xs font-medium text-gray-500">
+        Avaliação do mês · formulário da área de {formulario?.area_display}
+      </p>
       <ul className="m-0 mb-4 list-none divide-y divide-gray-100 rounded-lg border border-gray-200 p-0">
-        {CRITERIOS.map(([campo, rotulo]) => (
-          <li key={campo} className="flex items-center justify-between gap-3 px-3 py-2.5">
-            <span className="text-[13px] text-gray-800">{rotulo}</span>
-            <Escolha valor={respostas[campo]} onChange={(valor) => responder(campo, valor)} />
-          </li>
+        {perguntas.map((pergunta) => (
+          <Pergunta
+            key={pergunta.id}
+            pergunta={pergunta}
+            valor={respostas[pergunta.id]}
+            onChange={(valor) => responder(pergunta.id, valor)}
+          />
         ))}
       </ul>
+
+      {formulario?.modelo && (
+        <div className="mb-4 rounded-lg border border-gray-200 p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[13px]">
+            <span className="font-medium text-gray-800">
+              Documento da área{' '}
+              <span className="font-normal text-gray-500">
+                ({formulario.documento_obrigatorio ? 'obrigatório' : 'opcional'})
+              </span>
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() =>
+                baixarArquivo(formulario.modelo.url, formulario.modelo.nome).catch((e) =>
+                  setErro(e.message)
+                )
+              }
+            >
+              <IconDownload size={14} /> Baixar modelo
+            </Button>
+          </div>
+          <FileField
+            value={anexo?.name ?? ''}
+            onChange={setAnexo}
+            accept=".pdf,.doc,.docx,.odt,.jpg,.jpeg,.png"
+          />
+        </div>
+      )}
 
       {respondidos && (
         <div
@@ -203,8 +301,8 @@ export function LancamentoFrequenciaModal({ linha, onFechar, onLancada }) {
           </div>
           <p className="mt-0.5 text-xs opacity-80">
             {registrada
-              ? 'Todos os critérios foram atendidos.'
-              : 'Ao menos um critério não foi atendido; o bolsista não recebe o pagamento deste mês.'}
+              ? 'As perguntas que decidem o pagamento foram respondidas com Sim.'
+              : 'Uma pergunta que decide o pagamento foi respondida com Não; o bolsista não recebe o pagamento deste mês.'}
           </p>
         </div>
       )}
@@ -219,7 +317,7 @@ export function LancamentoFrequenciaModal({ linha, onFechar, onLancada }) {
         onChange={(e) => setObservacoes(e.target.value)}
         placeholder={
           respondidos && !registrada
-            ? 'Explique quais critérios não foram atendidos e por quê. O bolsista verá este texto.'
+            ? 'Explique o que não foi atendido e por quê. O bolsista verá este texto.'
             : 'Destaques do mês, entregas, observações...'
         }
         className="mb-4 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-[13px] text-gray-900 placeholder:text-gray-400 focus:border-gray-400 focus:ring-4 focus:ring-gray-100 focus:outline-none"

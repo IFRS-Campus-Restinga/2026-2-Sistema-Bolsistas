@@ -69,6 +69,7 @@ class EditalSerializer(serializers.ModelSerializer):
     prazo_inscricao_encerrado = serializers.SerializerMethodField()
     total_bolsas = serializers.SerializerMethodField()
     cronograma = serializers.SerializerMethodField()
+    modelo_termo_desligamento = serializers.SerializerMethodField()
 
     class Meta:
         model = Edital
@@ -83,6 +84,7 @@ class EditalSerializer(serializers.ModelSerializer):
             "cronograma",
             *CAMPOS_CRONOGRAMA,
             "dia_limite_frequencia",
+            "modelo_termo_desligamento",
         ]
         read_only_fields = ["id", "status"]
         extra_kwargs = {
@@ -98,6 +100,11 @@ class EditalSerializer(serializers.ModelSerializer):
         # Na lista vem anotado; no detalhe, conta direto.
         total = getattr(edital, "total_bolsas", None)
         return edital.bolsas.count() if total is None else total
+
+    def get_modelo_termo_desligamento(self, edital):
+        from bolsistas.encerramento import representar_modelo
+
+        return representar_modelo(edital, self.context.get("request"))
 
     def get_cronograma(self, edital):
         """Fases com a atual calculada no servidor, para o cartão do edital."""

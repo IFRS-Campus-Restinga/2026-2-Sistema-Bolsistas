@@ -13,6 +13,13 @@ FASES_DO_EDITAL = [
 ]
 
 
+EXTENSOES_MODELO_TERMO_DESLIGAMENTO = ["pdf", "doc", "docx", "odt"]
+
+
+def caminho_modelo_termo_desligamento(instance, filename):
+    return f"editais/{instance.pk}/termo_desligamento/{filename}"
+
+
 class Edital(models.Model):
     class Status(models.TextChoices):
         RASCUNHO = "RASCUNHO", "Rascunho"
@@ -95,6 +102,14 @@ class Edital(models.Model):
             "Dia do mês seguinte até o qual a frequência do mês deve ser lançada. "
             "Em meses mais curtos, vale o último dia."
         ),
+    )
+    # Modelo do termo de desligamento das bolsas do edital (#575): o bolsista desligado
+    # baixa, assina e envia.
+    modelo_termo_desligamento = models.FileField(
+        upload_to=caminho_modelo_termo_desligamento, blank=True
+    )
+    nome_original_modelo_termo_desligamento = models.CharField(
+        max_length=255, blank=True, default=""
     )
 
     def __str__(self):

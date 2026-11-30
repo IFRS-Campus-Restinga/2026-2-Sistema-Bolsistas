@@ -25,7 +25,6 @@ from vinculo_direto.models import ConviteVinculoDireto, StatusConvite
 
 from .comprovantes import pdf_do_comprovante_desligamento, protocolo_do_desligamento
 from .models import (
-    CancelamentoVaga,
     OrigemDesligamento,
     OrigemVinculo,
     RelatorioFinal,
@@ -49,7 +48,6 @@ from .regras import (
 from .serializers import (
     BolsaDoCoordenadorProjetoSerializer,
     BolsaParaFinalizarSerializer,
-    CancelamentoVagaSerializer,
     ConfirmacaoDesligamentoSerializer,
     DadosTermoAlunoSerializer,
     EnvioRelatorioSerializer,
@@ -656,49 +654,6 @@ class ConfirmarDesligamentoView(APIView):
         return Response(SolicitacaoDesligamentoSerializer(solicitacao).data)
 
 
-class CancelarVagaView(APIView):
-    permission_classes = [IsAuthenticated, IsCoordenadorProjeto]
-
-    @transaction.atomic
-    def post(self, request, pk):
-        vinculo = _vinculo_do_coordenador(request.user, pk, travar=True)
-        if vinculo.status != StatusVinculo.DESLIGADO:
-            raise ValidationError(
-                {"detail": "A vaga só pode ser cancelada depois do desligamento do bolsista."}
-            )
-        if CancelamentoVaga.objects.filter(vinculo=vinculo).exists():
-            raise ValidationError({"detail": "Esta vaga já foi cancelada."})
-
-        serializer = MotivoDesligamentoSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        cancelamento = CancelamentoVaga.objects.create(
-            vinculo=vinculo,
-            solicitado_por=request.user,
-            justificativa=serializer.validated_data["motivo"],
-        )
-        atualizar_status_preenchimento(vinculo.bolsa)
-        Notificacao.para(coordenadores_da_bolsa(vinculo.bolsa)).aviso().titulo(
-            "Vaga cancelada"
-        ).mensagem(
-            f'Uma vaga da bolsa do projeto "{vinculo.bolsa.projeto.titulo}" foi cancelada. '
-            f"Justificativa: {cancelamento.justificativa}"
-        ).destino(Destino.AREA_MOVIMENTACOES).enviar()
-        registrar_log(
-            usuario=request.user,
-            acao=AcaoAuditoria.CANCELAMENTO,
-            entidade=EntidadeAuditoria.BOLSA,
-            entidade_id=vinculo.bolsa_id,
-            descricao=(
-                f'Uma vaga da bolsa do projeto "{vinculo.bolsa.projeto.titulo}" foi cancelada. '
-                f"Justificativa: {cancelamento.justificativa}"
-            ),
-        )
-        return Response(
-            CancelamentoVagaSerializer(cancelamento).data,
-            status=status.HTTP_201_CREATED,
-        )
-
-
 class DesligamentosRecentesAreaView(generics.ListAPIView):
     permission_classes = [IsAuthenticated, IsCoordenadorArea]
     serializer_class = SolicitacaoDesligamentoSerializer
@@ -729,32 +684,6 @@ class CienciaDesligamentoView(APIView):
             solicitacao.ciencia_area_em = timezone.now()
             solicitacao.save(update_fields=["ciencia_area_em"])
         return Response(SolicitacaoDesligamentoSerializer(solicitacao).data)
-
-
-class CancelamentosRecentesAreaView(generics.ListAPIView):
-    permission_classes = [IsAuthenticated, IsCoordenadorArea]
-    serializer_class = CancelamentoVagaSerializer
-    pagination_class = None
-
-    def get_queryset(self):
-        return CancelamentoVaga.objects.filter(
-            vinculo__bolsa__coordenador_area__usuario=self.request.user
-        ).select_related("vinculo__aluno", "vinculo__bolsa__projeto", "solicitado_por")
-
-
-class CienciaCancelamentoVagaView(APIView):
-    permission_classes = [IsAuthenticated, IsCoordenadorArea]
-
-    def post(self, request, pk):
-        cancelamento = get_object_or_404(
-            CancelamentoVaga,
-            pk=pk,
-            vinculo__bolsa__coordenador_area__usuario=request.user,
-        )
-        if cancelamento.ciencia_area_em is None:
-            cancelamento.ciencia_area_em = timezone.now()
-            cancelamento.save(update_fields=["ciencia_area_em"])
-        return Response(CancelamentoVagaSerializer(cancelamento).data)
 
 
 class SolicitarRelatorioView(APIView):

@@ -80,7 +80,7 @@ export function ConfirmarDesligamentoModal({ pedido, onClose, onConfirmado }) {
   return (
     <Modal
       title="Confirmar desligamento"
-      description={`${pedido.aluno_nome} será desligado(a) agora: o vínculo e o pagamento se encerram hoje, e a vaga volta a ficar aberta. O bolsista e a coordenação de área são avisados.`}
+      description={`${pedido.aluno_nome} será desligado(a) agora: o vínculo e o pagamento se encerram hoje. Depois vêm o termo de desligamento, o relatório final e o destino da vaga. O bolsista e a coordenação de área são avisados.`}
       onClose={onClose}
       width={480}
     >

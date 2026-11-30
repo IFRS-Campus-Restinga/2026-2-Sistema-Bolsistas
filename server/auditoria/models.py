@@ -17,6 +17,8 @@ class AcaoAuditoria(models.TextChoices):
     DESISTENCIA = "DESISTENCIA", "Desistência"
     # Ação corretiva do administrador sobre dados de outro perfil, sempre justificada.
     INTERVENCAO = "INTERVENCAO", "Intervenção"
+    # A coordenação de área resolve uma pendência com justificativa (#576).
+    LIBERACAO = "LIBERACAO", "Liberação"
 
 
 class EntidadeAuditoria(models.TextChoices):

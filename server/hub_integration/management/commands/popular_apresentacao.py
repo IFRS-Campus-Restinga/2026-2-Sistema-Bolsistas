@@ -40,12 +40,16 @@ from bolsas.models import (
 from bolsistas.comprovantes import protocolo_do_desligamento
 from bolsistas.models import (
     CancelamentoVaga,
+    DestinoVaga,
+    DocumentoCancelamento,
     MotivoDesligamento,
     OrigemDesligamento,
     OrigemVinculo,
+    ProcessoDesligamento,
     RelatorioFinal,
     SituacaoRelatorio,
     SolicitacaoDesligamento,
+    StatusCancelamento,
     StatusSolicitacaoDesligamento,
     StatusVinculo,
     TermoCompromisso,
@@ -55,6 +59,7 @@ from bolsistas.models import (
 from bolsistas.termos import gerar_docx_termo
 from dados_bancarios.models import DadosBancarios
 from editais.models import AlteracaoCronograma, Edital
+from frequencias.formulario import PERGUNTAS_PADRAO
 from frequencias.models import Frequencia, SolicitacaoFrequencia, StatusPagamento
 from hub_integration.dev_auth import USUARIOS_DEV_POR_SLUG, criar_usuario_dev
 from inscricoes.models import (
@@ -190,6 +195,7 @@ class Command(BaseCommand):
             self.usuarios()
             self.projetos()
             self.editais()
+            self.modelos_termo_desligamento()
             self.edital_inscricoes_abertas()
             self.edital_homologacao()
             self.edital_selecao_e_vinculo_direto()
@@ -601,9 +607,17 @@ class Command(BaseCommand):
             vinculo=vinculo,
             mes_referencia=self.mes(atras),
             registrada=registrada,
-            criterio_atividades=True,
-            criterio_horas=registrada,
-            criterio_desempenho=True,
+            # Respostas ao formulário padrão da área: carga horária "Não" quando não cumprida.
+            respostas=[
+                {
+                    "pergunta_id": pergunta["id"],
+                    "texto": pergunta["texto"],
+                    "tipo": pergunta["tipo"],
+                    "decide_pagamento": pergunta["decide_pagamento"],
+                    "resposta": "NAO" if pergunta["id"] == "horas" and not registrada else "SIM",
+                }
+                for pergunta in PERGUNTAS_PADRAO
+            ],
             observacoes=(
                 "Participou das oficinas e entregou o relatório mensal."
                 if registrada
@@ -943,11 +957,15 @@ class Command(BaseCommand):
         felipe = self.indicar(inscricao_felipe, -150)
         self.termo(felipe, "final")
         self.frequencias(felipe, 5, ultimo=2)
-        self.desligar(felipe, -60, "Abandonou as atividades do projeto.")
-        CancelamentoVaga.objects.create(
-            vinculo=felipe,
-            solicitado_por=self.juliana,
-            justificativa="O projeto foi reduzido e não precisará mais da segunda vaga.",
+        # Encerramento em andamento (#575): termo enviado pelo bolsista, relatório final
+        # solicitado e o documento de cancelamento aguardando a área.
+        processo = self.desligar(felipe, -60, "Abandonou as atividades do projeto.")
+        self.relatorio(felipe, SituacaoRelatorio.SOLICITADO)
+        self.termo_desligamento(processo, final=False)
+        self.cancelamento(
+            processo,
+            "O projeto foi reduzido e não precisará mais da segunda vaga.",
+            dias=-2,
         )
 
         # Vigência própria (exceção) já vencida: o coordenador precisa finalizar.
@@ -990,11 +1008,16 @@ class Command(BaseCommand):
         )
         self.termo(joao, "final")
         self.frequencias(joao, 5, ultimo=3)
-        self.desligar(joao, -90, "Concluiu o curso e deixou a instituição.")
+        processo = self.desligar(joao, -90, "Concluiu o curso e deixou a instituição.")
+        self.relatorio(joao, SituacaoRelatorio.APROVADO)
+        self.termo_desligamento(processo, final=True)
+        justificativa = "Não há mais estudantes com o perfil necessário."
+        self.cancelamento(processo, justificativa, dias=-80, aprovado_por=self.area["PESQUISA"])
         CancelamentoVaga.objects.create(
             vinculo=joao,
             solicitado_por=self.marcos,
-            justificativa="Não há mais estudantes com o perfil necessário.",
+            justificativa=justificativa,
+            ciencia_area_em=self.momento(-79),
         )
 
     def desligar(self, vinculo, dias, motivo):
@@ -1014,6 +1037,65 @@ class Command(BaseCommand):
         )
         # O registro é do mesmo dia do desligamento (o protocolo usa essa data).
         datar(pedido, solicitada_em=self.momento(dias))
+        processo = ProcessoDesligamento.objects.create(solicitacao=pedido)
+        return datar(processo, criado_em=self.momento(dias))
+
+    def termo_desligamento(self, processo, final):
+        """Termo de desligamento enviado pelo bolsista e, se `final`, o termo final."""
+        vinculo = processo.solicitacao.vinculo
+        processo.termo_aluno.save(
+            "termo_desligamento_assinado.pdf",
+            ContentFile(pdf_de_exemplo("Termo de desligamento assinado", [vinculo.aluno.nome])),
+            save=False,
+        )
+        processo.nome_original_termo_aluno = "termo_desligamento_assinado.pdf"
+        processo.termo_enviado_em = self.momento(-3)
+        if final:
+            coordenador = vinculo.bolsa.projeto.coordenador_projeto.usuario
+            processo.termo_final.save(
+                "termo_desligamento_final.pdf",
+                ContentFile(
+                    pdf_de_exemplo("Termo de desligamento", [vinculo.aluno.nome, coordenador.nome])
+                ),
+                save=False,
+            )
+            processo.nome_original_termo_final = "termo_desligamento_final.pdf"
+            processo.termo_finalizado_em = self.momento(-2)
+            processo.termo_finalizado_por = coordenador
+        processo.save()
+
+    def cancelamento(self, processo, justificativa, dias, aprovado_por=None):
+        """Destino da vaga: não seguir com a bolsa, com o documento de cancelamento."""
+        coordenador = processo.solicitacao.vinculo.bolsa.projeto.coordenador_projeto.usuario
+        processo.destino = DestinoVaga.CANCELAR
+        processo.destino_definido_em = self.momento(dias)
+        processo.destino_definido_por = coordenador
+        processo.save()
+        documento = DocumentoCancelamento.objects.create(
+            processo=processo,
+            justificativa=justificativa,
+            solicitado_por=coordenador,
+            status=StatusCancelamento.APROVADO if aprovado_por else StatusCancelamento.PENDENTE,
+            decidido_por=aprovado_por,
+            decidido_em=self.momento(dias + 1) if aprovado_por else None,
+        )
+        return datar(documento, solicitado_em=self.momento(dias))
+
+    def modelos_termo_desligamento(self):
+        """Modelo do termo de desligamento de cada edital (#575)."""
+        for edital in Edital.objects.all():
+            edital.modelo_termo_desligamento.save(
+                "modelo_termo_desligamento.pdf",
+                ContentFile(
+                    pdf_de_exemplo(
+                        "Termo de desligamento",
+                        [f"Edital {edital.ano_codigo}", "Assinaturas: bolsista e coordenador"],
+                    )
+                ),
+                save=False,
+            )
+            edital.nome_original_modelo_termo_desligamento = "modelo_termo_desligamento.pdf"
+            edital.save()
 
     def edital_encerrado(self):
         """Bolsa encerrada e finalizada, com ciência da área: histórico da Ana."""
