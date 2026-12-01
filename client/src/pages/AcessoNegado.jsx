@@ -24,7 +24,7 @@ export default function AcessoNegado({ mensagem }) {
           : 'Você não está logado ou sua sessão expirou, por favor, faça login novamente via HUB.'}
       </p>
       <div className="flex flex-col items-center gap-2.5">
-        <Button variant="accent" onClick={() => (window.location.href = HUB_FRONTEND)}>
+        <Button variant="primary" onClick={() => (window.location.href = HUB_FRONTEND)}>
           Ir ao HUB
         </Button>
       </div>

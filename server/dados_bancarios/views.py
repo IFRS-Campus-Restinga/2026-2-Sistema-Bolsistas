@@ -9,14 +9,19 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import Usuario
+from accounts.autorizacao import (
+    exigir_autorizacao,
+    registrar_autorizacao,
+    representar_autorizacao,
+)
+from accounts.models import Aluno, Usuario
 from accounts.permissions import IsAdministrador, IsAluno, IsCoordenadorProjeto
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria
 from auditoria.services import registrar_log
 from notificacoes.services import Destino, Notificacao, administradores
 
 from .models import DadosBancarios
-from .serializers import DadosBancariosSerializer
+from .serializers import DadosBancariosSerializer, IdentificacaoSerializer
 
 
 def dados_bancarios_acessiveis(usuario):
@@ -56,12 +61,14 @@ class MeusDadosBancariosView(APIView):
                     "aluno_nome": request.user.nome,
                     "matricula": aluno.matricula or "",
                     "curso": aluno.curso,
+                    "periodo": aluno.periodo,
                     "cpf": aluno.cpf or "",
                     "banco": "",
                     "agencia": "",
                     "conta": "",
                     "comprovante_url": None,
                     "cadastro_completo": False,
+                    **representar_autorizacao(aluno),
                 }
             )
 
@@ -69,7 +76,7 @@ class MeusDadosBancariosView(APIView):
             dados,
             context={"request": request},
         )
-        return Response(serializer.data)
+        return Response({**serializer.data, **representar_autorizacao(dados.aluno)})
 
     @transaction.atomic
     def put(self, request):
@@ -84,7 +91,10 @@ class MeusDadosBancariosView(APIView):
             context={"request": request},
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save(aluno=request.user.perfil_aluno)
+        perfil = request.user.perfil_aluno
+        exigir_autorizacao(perfil, request.data)
+        serializer.save(aluno=perfil)
+        registrar_autorizacao(perfil, request.user)
 
         acao = AcaoAuditoria.CRIACAO if criado else AcaoAuditoria.ATUALIZACAO
 
@@ -108,7 +118,7 @@ class MeusDadosBancariosView(APIView):
             ).enviar()
 
         return Response(
-            serializer.data,
+            {**serializer.data, **representar_autorizacao(perfil)},
             status=status.HTTP_201_CREATED if criado else status.HTTP_200_OK,
         )
 
@@ -156,3 +166,34 @@ class ComprovanteBancarioView(APIView):
             as_attachment=True,
             filename=Path(dados.comprovante.name).name,
         )
+
+
+class IdentificacaoView(APIView):
+    """Identificação do aluno logado (Meu cadastro), separada da conta bancária."""
+
+    permission_classes = [IsAuthenticated, IsAluno]
+
+    def _perfil(self, request):
+        perfil, _ = Aluno.objects.get_or_create(usuario=request.user)
+        return perfil
+
+    def get(self, request):
+        perfil = self._perfil(request)
+        return Response({**IdentificacaoSerializer(perfil).data, **representar_autorizacao(perfil)})
+
+    @transaction.atomic
+    def patch(self, request):
+        perfil = self._perfil(request)
+        serializer = IdentificacaoSerializer(perfil, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        exigir_autorizacao(perfil, request.data)
+        serializer.save()
+        registrar_autorizacao(perfil, request.user)
+        registrar_log(
+            usuario=request.user,
+            acao=AcaoAuditoria.ATUALIZACAO,
+            entidade=EntidadeAuditoria.USUARIO,
+            entidade_id=request.user.pk,
+            descricao="Identificação atualizada pelo aluno.",
+        )
+        return Response({**serializer.data, **representar_autorizacao(perfil)})

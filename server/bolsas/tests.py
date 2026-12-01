@@ -535,3 +535,77 @@ class BolsasDisponiveisCardTests(APITestCase):
             [f["rotulo"] for f in cronograma["fases"]][:2], ["Inscrições", "Homologação"]
         )
         self.assertEqual(cronograma["atual"], 0)  # ainda nas inscrições
+
+
+class HistoricoDecisoesAPITests(APITestCase):
+    """#509: decisões da área a partir da auditoria, com filtro por bolsa."""
+
+    def setUp(self):
+        coordenador = cria_coordenador_projeto("coord_hist", "hist@test.com")
+        projeto = Projeto.objects.create(
+            titulo="Projeto H", coordenador_projeto=coordenador.perfil_coordenador_projeto
+        )
+        edital = cria_edital()
+
+        def bolsa(tipo):
+            return Bolsa.objects.create(
+                projeto=projeto,
+                edital=edital,
+                tipo=tipo,
+                modalidade="BICT",
+                carga_horaria_semanal=12,
+                valor_mensal=700,
+            )
+
+        self.pesquisa_a = bolsa(TipoBolsa.PESQUISA)
+        self.pesquisa_b = bolsa(TipoBolsa.PESQUISA)
+        self.ensino = bolsa(TipoBolsa.ENSINO)
+        self.area = cria_coordenador_area("ca_hist", "ca_hist@test.com", TipoArea.PESQUISA)
+        self.outra_area = cria_coordenador_area("ca_ens", "ca_ens@test.com", TipoArea.ENSINO)
+
+        self.client.force_authenticate(user=self.area)
+        self.client.post(reverse("bolsas:aprovar", args=[self.pesquisa_a.id]))
+        self.client.post(
+            reverse("bolsas:rejeitar", args=[self.pesquisa_b.id]),
+            {"justificativa": "Sem orçamento."},
+            format="json",
+        )
+        self.client.force_authenticate(user=self.outra_area)
+        self.client.post(reverse("bolsas:aprovar", args=[self.ensino.id]))
+
+    def test_lista_so_as_decisoes_da_area_com_justificativa(self):
+        self.client.force_authenticate(user=self.area)
+
+        resposta = self.client.get(reverse("bolsas:historico-decisoes"))
+
+        self.assertEqual(resposta.status_code, status.HTTP_200_OK)
+        por_bolsa = {item["bolsa"]["id"]: item for item in resposta.data}
+        self.assertEqual(set(por_bolsa), {self.pesquisa_a.id, self.pesquisa_b.id})
+        self.assertEqual(por_bolsa[self.pesquisa_a.id]["acao"], "APROVACAO")
+        self.assertEqual(por_bolsa[self.pesquisa_a.id]["justificativa"], "")
+        self.assertEqual(por_bolsa[self.pesquisa_b.id]["acao"], "REJEICAO")
+        self.assertEqual(por_bolsa[self.pesquisa_b.id]["justificativa"], "Sem orçamento.")
+        self.assertEqual(por_bolsa[self.pesquisa_b.id]["bolsa"]["projeto_titulo"], "Projeto H")
+
+    def test_filtra_por_bolsa(self):
+        self.client.force_authenticate(user=self.area)
+
+        resposta = self.client.get(
+            reverse("bolsas:historico-decisoes"), {"bolsa": self.pesquisa_b.id}
+        )
+
+        self.assertEqual([item["bolsa"]["id"] for item in resposta.data], [self.pesquisa_b.id])
+
+    def test_bolsa_de_outra_area_nao_aparece_no_filtro(self):
+        self.client.force_authenticate(user=self.area)
+
+        resposta = self.client.get(reverse("bolsas:historico-decisoes"), {"bolsa": self.ensino.id})
+
+        self.assertEqual(resposta.data, [])
+
+    def test_so_coordenador_de_area(self):
+        self.client.force_authenticate(user=cria_coordenador_projeto("cp2", "cp2@test.com"))
+
+        resposta = self.client.get(reverse("bolsas:historico-decisoes"))
+
+        self.assertEqual(resposta.status_code, status.HTTP_403_FORBIDDEN)

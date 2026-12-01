@@ -1,5 +1,8 @@
 from datetime import timedelta
+from tempfile import TemporaryDirectory
 
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -86,6 +89,20 @@ class EditalAPITests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(Edital.objects.get().status, Edital.Status.RASCUNHO)
+
+    def test_lista_traz_as_fases_do_cronograma_com_a_atual(self):
+        hoje = timezone.localdate()
+        Edital.objects.create(
+            **self.dados,
+            data_fechamento_inscricoes=hoje - timedelta(days=1),
+            data_homologacao=hoje + timedelta(days=3),
+        )
+        self.client.force_authenticate(user=self.coordenador)
+
+        cronograma = self.client.get(self.url).data[0]["cronograma"]
+
+        self.assertEqual(cronograma["fases"][0]["rotulo"], "Inscrições")
+        self.assertEqual(cronograma["atual"], 1)
 
     def test_coordenador_pode_listar_editais(self):
         self.client.force_authenticate(user=self.coordenador)
@@ -634,6 +651,54 @@ class EdicaoEditalAPITests(APITestCase):
         self.assertEqual(self.edital.status, Edital.Status.ENCERRADO)
 
 
+class ModeloTermoDesligamentoTests(APITestCase):
+    """#575: o modelo do termo de desligamento fica no edital."""
+
+    def setUp(self):
+        coordenador = Usuario.objects.create_user(
+            username="area_termo", email="termo@example.com", role=Usuario.Role.COORDENADOR_AREA
+        )
+        self.client.force_authenticate(user=coordenador)
+        self.edital = Edital.objects.create(
+            nome="Edital",
+            ano_codigo="2026-009",
+            link_documento_oficial="https://example.com/edital.pdf",
+            status=Edital.Status.EM_VIGOR,
+        )
+        pasta = TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        media = override_settings(MEDIA_ROOT=pasta.name)
+        media.enable()
+        self.addCleanup(media.disable)
+        self.url_modelo = reverse(
+            "editais:modelo-termo-desligamento", kwargs={"pk": self.edital.pk}
+        )
+
+    def test_envia_baixa_e_remove_o_modelo(self):
+        invalido = self.client.post(
+            self.url_modelo,
+            {"arquivo": SimpleUploadedFile("termo.exe", b"x")},
+            format="multipart",
+        )
+        enviado = self.client.post(
+            self.url_modelo,
+            {"arquivo": SimpleUploadedFile("termo.docx", b"conteudo")},
+            format="multipart",
+        )
+        arquivo = self.client.get(
+            reverse("editais:modelo-termo-desligamento-arquivo", kwargs={"pk": self.edital.pk})
+        )
+        b"".join(arquivo.streaming_content)
+        arquivo.close()
+        removido = self.client.delete(self.url_modelo)
+
+        self.assertEqual(invalido.status_code, 400)
+        self.assertEqual(enviado.status_code, 200, enviado.data)
+        self.assertEqual(enviado.data["modelo_termo_desligamento"]["nome"], "termo.docx")
+        self.assertEqual(arquivo.status_code, 200)
+        self.assertIsNone(removido.data["modelo_termo_desligamento"])
+
+
 class ValoresBolsaEditalAPITests(APITestCase):
     def setUp(self):
         self.coordenador = Usuario.objects.create_user(
@@ -665,11 +730,22 @@ class ValoresBolsaEditalAPITests(APITestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 7)
+        self.assertEqual(len(response.data), 9)
         self.assertFalse(any(item["disponivel"] for item in response.data))
         bat = next(item for item in response.data if item["modalidade"] == "BAT")
         self.assertEqual(bat["carga_horaria_semanal"], 16)
         self.assertEqual(bat["valor_maximo"], "770.00")
+
+    def test_administrador_consulta_os_valores(self):
+        admin = Usuario.objects.create_user(
+            username="admin_valores", email="adm@example.com", role=Usuario.Role.ADMINISTRADOR
+        )
+        self.client.force_authenticate(user=admin)
+
+        self.assertEqual(self.client.get(self.url).status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.salvar((self.bict_12, "500.00")).status_code, status.HTTP_403_FORBIDDEN
+        )
 
     def test_define_modalidades_e_valores(self):
         response = self.salvar((self.bict_12, "500.00"), (self.bat_16, "770.00"))
@@ -691,11 +767,20 @@ class ValoresBolsaEditalAPITests(APITestCase):
             ).exists()
         )
 
-    def test_valor_acima_do_maximo_institucional(self):
+    def test_valor_e_livre_e_o_catalogo_e_so_referencia(self):
+        """US95: qualquer valor positivo, inclusive acima da referência do catálogo."""
         response = self.salvar((self.bict_12, "600.00"))
+        zero = self.salvar((self.bict_12, "0"))
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertFalse(EditalValorBolsa.objects.exists())
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(zero.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_catalogo_para_o_edital_novo_tem_as_nove_combinacoes(self):
+        response = self.client.get(reverse("editais:catalogo-bolsas"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 9)
+        self.assertFalse(any(item["disponivel"] for item in response.data))
 
     def test_alterar_valor_atualiza_bolsas_vigentes(self):
         self.salvar((self.bict_12, "500.00"))

@@ -1,7 +1,10 @@
+from pathlib import Path
+
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework import generics, status
 from rest_framework.exceptions import ValidationError
@@ -15,15 +18,18 @@ from accounts.permissions import IsAluno, IsCoordenadorArea, IsCoordenadorProjet
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria
 from auditoria.services import registrar_log
 from bolsas.models import Bolsa, StatusBolsa, TipoBolsa, fim_vigencia_efetivo
+from inscricoes.models import Documento, TipoDocumento
 from notificacoes.services import (
     Destino,
     Notificacao,
     coordenador_do_projeto,
     coordenadores_da_bolsa,
 )
+from vinculo_direto.models import ConviteVinculoDireto, StatusConvite
 
+from .comprovantes import pdf_do_comprovante_desligamento, protocolo_do_desligamento
+from .encerramento import processo_do_vinculo
 from .models import (
-    CancelamentoVaga,
     OrigemDesligamento,
     OrigemVinculo,
     RelatorioFinal,
@@ -47,22 +53,24 @@ from .regras import (
 from .serializers import (
     BolsaDoCoordenadorProjetoSerializer,
     BolsaParaFinalizarSerializer,
-    CancelamentoVagaSerializer,
+    ConfirmacaoDesligamentoSerializer,
     DadosTermoAlunoSerializer,
-    DecisaoDesligamentoSerializer,
     EnvioRelatorioSerializer,
     EnvioTermoAlunoSerializer,
     EnvioTermoFinalSerializer,
     MeuVinculoSerializer,
     MotivoDesligamentoSerializer,
     ParecerSerializer,
+    PedidoDesligamentoSerializer,
     RelatorioFinalSerializer,
     SolicitacaoDesligamentoSerializer,
     SolicitacaoRelatorioSerializer,
     TermoCompromissoSerializer,
+    VinculoDaAreaSerializer,
+    VinculoDiretoDaAreaSerializer,
     VinculoDoCoordenadorSerializer,
 )
-from .services import atualizar_status_preenchimento, efetivar_desligamento
+from .services import atualizar_status_preenchimento, efetivar_desligamento, vinculos_da_area
 from .termos import motivo_dados_termo_incompletos, termo_atual_do_aluno
 
 
@@ -79,13 +87,23 @@ def _vinculo_do_coordenador(usuario, pk, travar=False):
     )
 
 
+# Tudo o que o comprovante do desligamento mostra.
+RELACOES_DESLIGAMENTO = (
+    "vinculo__aluno__perfil_aluno",
+    "vinculo__bolsa__projeto__coordenador_projeto__usuario",
+    "vinculo__bolsa__edital",
+    "solicitante",
+    "decidido_por",
+)
+
+
 def _garantir_vinculo_ativo(vinculo):
     if vinculo.status == StatusVinculo.DESLIGADO:
         raise ValidationError({"detail": "Este vínculo já foi desligado."})
     if vinculo.solicitacoes_desligamento.filter(
         status=StatusSolicitacaoDesligamento.PENDENTE
     ).exists():
-        raise ValidationError({"detail": "Já existe um pedido de desligamento pendente."})
+        raise ValidationError({"detail": "Já existe um pedido de desligamento em análise."})
 
 
 class MeusVinculosView(generics.ListAPIView):
@@ -143,6 +161,125 @@ def _vinculo_acessivel_para_termo(usuario, pk, travar=False):
             queryset, pk=pk, bolsa__projeto__coordenador_projeto__usuario=usuario
         )
     raise Http404
+
+
+class VinculosDaAreaView(generics.ListAPIView):
+    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+    serializer_class = VinculoDaAreaSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return vinculos_da_area(self.request.user).order_by("aluno__nome", "id")
+
+
+class DocumentosVinculoDaAreaView(APIView):
+    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+
+    def get(self, request, pk, tipo=None):
+        vinculo = get_object_or_404(
+            vinculos_da_area(request.user).select_related(
+                "aluno__perfil_aluno__dados_bancarios", "termo_compromisso", "indicacao"
+            ),
+            pk=pk,
+        )
+        perfil = getattr(vinculo.aluno, "perfil_aluno", None)
+        banco = getattr(perfil, "dados_bancarios", None)
+        arquivos = self._arquivos(vinculo, banco)
+        headers = {"Cache-Control": "private, no-store"}
+        if tipo is not None:
+            if tipo not in arquivos:
+                raise Http404
+            rotulo, campo, nome = arquivos[tipo]
+            try:
+                arquivo = campo.open("rb")
+            except (OSError, ValueError):
+                raise Http404("Arquivo não encontrado.") from None
+            return FileResponse(
+                arquivo, as_attachment=True, filename=nome or Path(campo.name).name, headers=headers
+            )
+
+        documentos = [
+            {
+                "id": chave,
+                "tipo_display": rotulo,
+                "nome_original": nome or Path(campo.name).name,
+                "arquivo": request.build_absolute_uri(
+                    reverse("bolsistas:documento-vinculo-area", kwargs={"pk": pk, "tipo": chave})
+                ),
+            }
+            for chave, (rotulo, campo, nome) in arquivos.items()
+        ]
+        return Response(
+            {
+                "dados_bancarios": (
+                    {"banco": banco.banco, "agencia": banco.agencia, "conta": banco.conta}
+                    if banco
+                    else None
+                ),
+                "autorizacao_dados_em": perfil.autorizacao_dados_em if perfil else None,
+                "documentos": documentos,
+            },
+            headers=headers,
+        )
+
+    @staticmethod
+    def _arquivos(vinculo, banco):
+        arquivos = {}
+        termo = getattr(vinculo, "termo_compromisso", None)
+        if termo:
+            arquivos.update(
+                {
+                    "termo-final": (
+                        "Termo de compromisso final",
+                        termo.arquivo_assinado,
+                        termo.nome_original_assinado,
+                    ),
+                    "termo-aluno": (
+                        "Termo assinado pelo aluno",
+                        termo.arquivo_assinado_aluno,
+                        termo.nome_original_assinado_aluno,
+                    ),
+                    "termo-gerado": ("Termo de compromisso gerado", termo.arquivo_gerado, ""),
+                }
+            )
+        if banco:
+            arquivos["comprovante-bancario"] = ("Comprovante bancário", banco.comprovante, "")
+
+        # Encerramento (#575): relatório final e termos de desligamento.
+        relatorio = relatorio_do_vinculo(vinculo)
+        if relatorio:
+            arquivos["relatorio-final"] = (
+                "Relatório final",
+                relatorio.arquivo,
+                relatorio.nome_original,
+            )
+        processo = processo_do_vinculo(vinculo)
+        if processo:
+            arquivos["termo-desligamento-aluno"] = (
+                "Termo de desligamento assinado pelo aluno",
+                processo.termo_aluno,
+                processo.nome_original_termo_aluno,
+            )
+            arquivos["termo-desligamento-final"] = (
+                "Termo de desligamento final",
+                processo.termo_final,
+                processo.nome_original_termo_final,
+            )
+
+        origem = (
+            {"inscricao_id": vinculo.indicacao.inscricao_id}
+            if vinculo.indicacao_id
+            else {"convite_id": vinculo.convite_id}
+        )
+        tipos = {
+            TipoDocumento.IDENTIDADE: ("identidade", "Documento de identidade"),
+            TipoDocumento.COMPROVANTE_MATRICULA: ("atestado", "Atestado de matrícula"),
+        }
+        documentos = Documento.objects.filter(tipo__in=tipos, **origem).order_by("enviado_em", "pk")
+        for documento in documentos:
+            chave, rotulo = tipos[documento.tipo]
+            arquivos[chave] = (rotulo, documento.arquivo, documento.nome_original)
+        return {chave: dados for chave, dados in arquivos.items() if dados[1]}
 
 
 def _perfil_completo_para_termo(aluno):
@@ -402,7 +539,8 @@ class TermoAssinadoDownloadView(APIView):
 
 
 class SolicitarMeuDesligamentoView(APIView):
-    """O aluno solicita o desligamento e aguarda a decisão do coordenador do projeto."""
+    """O bolsista pede o desligamento. O coordenador do projeto não recusa: só confirma, e o
+    desligamento vale na confirmação. Gera protocolo e comprovante; a área é avisada já aqui."""
 
     permission_classes = [IsAuthenticated, IsAluno]
 
@@ -414,26 +552,117 @@ class SolicitarMeuDesligamentoView(APIView):
             aluno=request.user,
         )
         _garantir_vinculo_ativo(vinculo)
-        serializer = MotivoDesligamentoSerializer(data=request.data)
+        serializer = PedidoDesligamentoSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
+        agora = timezone.now()
         solicitacao = SolicitacaoDesligamento.objects.create(
             vinculo=vinculo,
             solicitante=request.user,
             origem=OrigemDesligamento.ALUNO,
+            categoria=serializer.validated_data["categoria"],
             motivo=serializer.validated_data["motivo"],
+            declaracao_aceita_em=agora,
         )
+        protocolo = protocolo_do_desligamento(solicitacao)
         bolsa = vinculo.bolsa
+        registrar_log(
+            usuario=request.user,
+            acao=AcaoAuditoria.CRIACAO,
+            entidade=EntidadeAuditoria.DESLIGAMENTO,
+            entidade_id=solicitacao.pk,
+            descricao=(
+                f"Pedido de desligamento {protocolo} de {request.user.nome} na bolsa do projeto "
+                f'"{bolsa.projeto.titulo}" ({solicitacao.get_categoria_display()}).'
+            ),
+        )
         Notificacao.para(coordenador_do_projeto(bolsa)).aviso().titulo(
             "Pedido de desligamento"
         ).mensagem(
             f"{request.user.nome} pediu desligamento da bolsa do projeto "
-            f'"{bolsa.projeto.titulo}". Motivo: {solicitacao.motivo}'
+            f'"{bolsa.projeto.titulo}" (protocolo {protocolo}). Confirme o desligamento em '
+            "Meus bolsistas."
         ).destino(Destino.PROJETO_BOLSISTAS).enviar()
+        Notificacao.para(coordenadores_da_bolsa(bolsa)).info().titulo(
+            "Pedido de desligamento"
+        ).mensagem(
+            f"{request.user.nome} pediu desligamento da bolsa do projeto "
+            f'"{bolsa.projeto.titulo}" (protocolo {protocolo}). Aguarda a confirmação do '
+            "coordenador do projeto."
+        ).destino(Destino.AREA_MOVIMENTACOES).enviar()
         return Response(
             SolicitacaoDesligamentoSerializer(solicitacao).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class CancelarMeuDesligamentoView(APIView):
+    """O bolsista desiste do pedido enquanto ele aguarda o coordenador."""
+
+    permission_classes = [IsAuthenticated, IsAluno]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        solicitacao = get_object_or_404(
+            SolicitacaoDesligamento.objects.select_for_update().select_related(
+                *RELACOES_DESLIGAMENTO
+            ),
+            pk=pk,
+            vinculo__aluno=request.user,
+            origem=OrigemDesligamento.ALUNO,
+        )
+        if solicitacao.status != StatusSolicitacaoDesligamento.PENDENTE:
+            raise ValidationError({"detail": "Só é possível cancelar um pedido em análise."})
+
+        solicitacao.status = StatusSolicitacaoDesligamento.CANCELADA
+        solicitacao.cancelada_em = timezone.now()
+        solicitacao.save(update_fields=["status", "cancelada_em"])
+
+        protocolo = protocolo_do_desligamento(solicitacao)
+        bolsa = solicitacao.vinculo.bolsa
+        registrar_log(
+            usuario=request.user,
+            acao=AcaoAuditoria.CANCELAMENTO,
+            entidade=EntidadeAuditoria.DESLIGAMENTO,
+            entidade_id=solicitacao.pk,
+            descricao=f"Pedido de desligamento {protocolo} cancelado pelo(a) bolsista.",
+        )
+        mensagem = (
+            f"{request.user.nome} cancelou o pedido de desligamento {protocolo} da bolsa do "
+            f'projeto "{bolsa.projeto.titulo}" e continua na bolsa.'
+        )
+        Notificacao.para(coordenador_do_projeto(bolsa)).info().titulo(
+            "Pedido de desligamento cancelado"
+        ).mensagem(mensagem).destino(Destino.PROJETO_BOLSISTAS).enviar()
+        Notificacao.para(coordenadores_da_bolsa(bolsa)).info().titulo(
+            "Pedido de desligamento cancelado"
+        ).mensagem(mensagem).destino(Destino.AREA_MOVIMENTACOES).enviar()
+        return Response(SolicitacaoDesligamentoSerializer(solicitacao).data)
+
+
+class ComprovanteDesligamentoView(APIView):
+    """PDF do comprovante: para o bolsista, o coordenador do projeto e a área da bolsa."""
+
+    permission_classes = [IsAuthenticated, IsAluno | IsCoordenadorProjeto | IsCoordenadorArea]
+
+    def get(self, request, pk):
+        usuario = request.user
+        if usuario.role == Usuario.Role.ALUNO:
+            escopo = Q(vinculo__aluno=usuario)
+        elif usuario.role == Usuario.Role.COORDENADOR_PROJETO:
+            escopo = Q(vinculo__bolsa__projeto__coordenador_projeto__usuario=usuario)
+        else:
+            escopo = Q(vinculo__bolsa__coordenador_area__usuario=usuario)
+        solicitacao = get_object_or_404(
+            SolicitacaoDesligamento.objects.select_related(*RELACOES_DESLIGAMENTO).filter(escopo),
+            pk=pk,
+        )
+        resposta = HttpResponse(
+            pdf_do_comprovante_desligamento(solicitacao), content_type="application/pdf"
+        )
+        nome = f"comprovante-{protocolo_do_desligamento(solicitacao)}.pdf"
+        resposta["Content-Disposition"] = f'attachment; filename="{nome}"'
+        return resposta
 
 
 class MeusPedidosDesligamentoView(generics.ListAPIView):
@@ -444,7 +673,7 @@ class MeusPedidosDesligamentoView(generics.ListAPIView):
     def get_queryset(self):
         return SolicitacaoDesligamento.objects.filter(
             vinculo__aluno=self.request.user
-        ).select_related("vinculo__aluno", "vinculo__bolsa__projeto", "solicitante")
+        ).select_related(*RELACOES_DESLIGAMENTO)
 
 
 class SolicitarDesligamentoCoordenadorView(APIView):
@@ -473,8 +702,8 @@ class SolicitarDesligamentoCoordenadorView(APIView):
         registrar_log(
             usuario=request.user,
             acao=AcaoAuditoria.DESATIVACAO,
-            entidade=EntidadeAuditoria.BOLSA,
-            entidade_id=vinculo.bolsa_id,
+            entidade=EntidadeAuditoria.DESLIGAMENTO,
+            entidade_id=solicitacao.pk,
             descricao=(
                 f"{vinculo.aluno.nome} foi desligado(a) da bolsa do projeto "
                 f'"{vinculo.bolsa.projeto.titulo}". Motivo: {solicitacao.motivo}'
@@ -496,114 +725,58 @@ class PedidosDesligamentoPendentesView(generics.ListAPIView):
             vinculo__bolsa__projeto__coordenador_projeto__usuario=self.request.user,
             origem=OrigemDesligamento.ALUNO,
             status=StatusSolicitacaoDesligamento.PENDENTE,
-        ).select_related("vinculo__aluno", "vinculo__bolsa__projeto", "solicitante")
+        ).select_related(*RELACOES_DESLIGAMENTO)
 
 
-class DecidirDesligamentoView(APIView):
+class ConfirmarDesligamentoView(APIView):
+    """O coordenador confirma o pedido do bolsista (não há recusa: se o bolsista quer sair,
+    o desligamento é efetivado). A observação é opcional e vai para o comprovante."""
+
     permission_classes = [IsAuthenticated, IsCoordenadorProjeto]
 
     @transaction.atomic
     def post(self, request, pk):
         solicitacao = get_object_or_404(
             SolicitacaoDesligamento.objects.select_for_update().select_related(
-                "vinculo__aluno", "vinculo__bolsa__projeto"
+                *RELACOES_DESLIGAMENTO
             ),
             pk=pk,
             origem=OrigemDesligamento.ALUNO,
             vinculo__bolsa__projeto__coordenador_projeto__usuario=request.user,
         )
         if solicitacao.status != StatusSolicitacaoDesligamento.PENDENTE:
-            raise ValidationError({"detail": "Este pedido de desligamento já foi decidido."})
+            raise ValidationError(
+                {"detail": "Este pedido de desligamento não está mais em análise."}
+            )
+        if solicitacao.vinculo.status == StatusVinculo.DESLIGADO:
+            raise ValidationError({"detail": "Este vínculo já foi desligado."})
 
-        serializer = DecisaoDesligamentoSerializer(data=request.data)
+        serializer = ConfirmacaoDesligamentoSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        aprovar = serializer.validated_data["aprovar"]
+        solicitacao.justificativa_decisao = serializer.validated_data["observacao"]
+        solicitacao.save(update_fields=["justificativa_decisao"])
+        efetivar_desligamento(solicitacao, request.user)
 
-        if aprovar:
-            if solicitacao.vinculo.status == StatusVinculo.DESLIGADO:
-                raise ValidationError({"detail": "Este vínculo já foi desligado."})
-            efetivar_desligamento(solicitacao, request.user)
-        else:
-            solicitacao.status = StatusSolicitacaoDesligamento.REJEITADA
-            solicitacao.decidido_por = request.user
-            solicitacao.decidida_em = timezone.now()
-            solicitacao.justificativa_decisao = serializer.validated_data["justificativa"]
-            solicitacao.save(
-                update_fields=[
-                    "status",
-                    "decidido_por",
-                    "decidida_em",
-                    "justificativa_decisao",
-                ]
-            )
-
+        protocolo = protocolo_do_desligamento(solicitacao)
         projeto = solicitacao.vinculo.bolsa.projeto.titulo
-        aviso = Notificacao.para(solicitacao.vinculo.aluno)
-        if aprovar:
-            aviso.info().titulo("Desligamento aprovado").mensagem(
-                f'Seu pedido de desligamento da bolsa do projeto "{projeto}" foi aprovado.'
-            )
-        else:
-            aviso.erro().titulo("Desligamento recusado").mensagem(
-                f'Seu pedido de desligamento da bolsa do projeto "{projeto}" foi recusado. '
-                f"Justificativa: {solicitacao.justificativa_decisao}"
-            )
-        aviso.destino(Destino.ALUNO_MINHA_BOLSA).enviar()
+        Notificacao.para(solicitacao.vinculo.aluno).info().titulo(
+            "Desligamento confirmado"
+        ).mensagem(
+            f'Seu desligamento da bolsa do projeto "{projeto}" foi confirmado (protocolo '
+            f"{protocolo}). O comprovante está em Minha bolsa."
+        ).destino(Destino.ALUNO_MINHA_BOLSA).enviar()
 
         registrar_log(
             usuario=request.user,
-            acao=AcaoAuditoria.APROVACAO if aprovar else AcaoAuditoria.REJEICAO,
-            entidade=EntidadeAuditoria.BOLSA,
-            entidade_id=solicitacao.vinculo.bolsa_id,
+            acao=AcaoAuditoria.APROVACAO,
+            entidade=EntidadeAuditoria.DESLIGAMENTO,
+            entidade_id=solicitacao.pk,
             descricao=(
-                f"Pedido de desligamento de {solicitacao.vinculo.aluno.nome} "
-                f"{'aprovado' if aprovar else 'rejeitado'}."
+                f"Pedido de desligamento {protocolo} de {solicitacao.vinculo.aluno.nome} "
+                "confirmado; vínculo desligado."
             ),
         )
         return Response(SolicitacaoDesligamentoSerializer(solicitacao).data)
-
-
-class CancelarVagaView(APIView):
-    permission_classes = [IsAuthenticated, IsCoordenadorProjeto]
-
-    @transaction.atomic
-    def post(self, request, pk):
-        vinculo = _vinculo_do_coordenador(request.user, pk, travar=True)
-        if vinculo.status != StatusVinculo.DESLIGADO:
-            raise ValidationError(
-                {"detail": "A vaga só pode ser cancelada depois do desligamento do bolsista."}
-            )
-        if CancelamentoVaga.objects.filter(vinculo=vinculo).exists():
-            raise ValidationError({"detail": "Esta vaga já foi cancelada."})
-
-        serializer = MotivoDesligamentoSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        cancelamento = CancelamentoVaga.objects.create(
-            vinculo=vinculo,
-            solicitado_por=request.user,
-            justificativa=serializer.validated_data["motivo"],
-        )
-        atualizar_status_preenchimento(vinculo.bolsa)
-        Notificacao.para(coordenadores_da_bolsa(vinculo.bolsa)).aviso().titulo(
-            "Vaga cancelada"
-        ).mensagem(
-            f'Uma vaga da bolsa do projeto "{vinculo.bolsa.projeto.titulo}" foi cancelada. '
-            f"Justificativa: {cancelamento.justificativa}"
-        ).destino(Destino.AREA_MOVIMENTACOES).enviar()
-        registrar_log(
-            usuario=request.user,
-            acao=AcaoAuditoria.CANCELAMENTO,
-            entidade=EntidadeAuditoria.BOLSA,
-            entidade_id=vinculo.bolsa_id,
-            descricao=(
-                f'Uma vaga da bolsa do projeto "{vinculo.bolsa.projeto.titulo}" foi cancelada. '
-                f"Justificativa: {cancelamento.justificativa}"
-            ),
-        )
-        return Response(
-            CancelamentoVagaSerializer(cancelamento).data,
-            status=status.HTTP_201_CREATED,
-        )
 
 
 class DesligamentosRecentesAreaView(generics.ListAPIView):
@@ -612,10 +785,14 @@ class DesligamentosRecentesAreaView(generics.ListAPIView):
     pagination_class = None
 
     def get_queryset(self):
+        # Os em análise aparecem para acompanhar; a ciência é só dos efetivados.
         return SolicitacaoDesligamento.objects.filter(
-            status=StatusSolicitacaoDesligamento.APROVADA,
+            status__in=[
+                StatusSolicitacaoDesligamento.PENDENTE,
+                StatusSolicitacaoDesligamento.APROVADA,
+            ],
             vinculo__bolsa__coordenador_area__usuario=self.request.user,
-        ).select_related("vinculo__aluno", "vinculo__bolsa__projeto", "solicitante")
+        ).select_related(*RELACOES_DESLIGAMENTO)
 
 
 class CienciaDesligamentoView(APIView):
@@ -632,32 +809,6 @@ class CienciaDesligamentoView(APIView):
             solicitacao.ciencia_area_em = timezone.now()
             solicitacao.save(update_fields=["ciencia_area_em"])
         return Response(SolicitacaoDesligamentoSerializer(solicitacao).data)
-
-
-class CancelamentosRecentesAreaView(generics.ListAPIView):
-    permission_classes = [IsAuthenticated, IsCoordenadorArea]
-    serializer_class = CancelamentoVagaSerializer
-    pagination_class = None
-
-    def get_queryset(self):
-        return CancelamentoVaga.objects.filter(
-            vinculo__bolsa__coordenador_area__usuario=self.request.user
-        ).select_related("vinculo__aluno", "vinculo__bolsa__projeto", "solicitado_por")
-
-
-class CienciaCancelamentoVagaView(APIView):
-    permission_classes = [IsAuthenticated, IsCoordenadorArea]
-
-    def post(self, request, pk):
-        cancelamento = get_object_or_404(
-            CancelamentoVaga,
-            pk=pk,
-            vinculo__bolsa__coordenador_area__usuario=request.user,
-        )
-        if cancelamento.ciencia_area_em is None:
-            cancelamento.ciencia_area_em = timezone.now()
-            cancelamento.save(update_fields=["ciencia_area_em"])
-        return Response(CancelamentoVagaSerializer(cancelamento).data)
 
 
 class SolicitarRelatorioView(APIView):
@@ -771,6 +922,7 @@ class BolsistasDoCoordenadorView(generics.ListAPIView):
                 "termo_compromisso",
                 "cancelamento_vaga",
             )
+            .prefetch_related("frequencias")
             .order_by("bolsa__projeto__titulo", "aluno__nome")
         )
 
@@ -956,13 +1108,44 @@ class BolsasDoCoordenadorProjetoView(generics.ListAPIView):
                 Prefetch(
                     "vinculos",
                     queryset=VinculoBolsista.objects.select_related(
-                        "aluno",
+                        "aluno__perfil_aluno",
                         "bolsa__edital",
                         "bolsa__projeto",
                         "relatorio_final",
+                        "termo_compromisso",
                         "cancelamento_vaga",
-                    ).order_by("aluno__nome"),
+                    )
+                    .prefetch_related("frequencias")
+                    .order_by("aluno__nome"),
                 )
             )
             .order_by(fim_vigencia_efetivo(), "id")
         )
+
+
+def _vinculos_diretos_da_area(usuario):
+    return ConviteVinculoDireto.objects.filter(
+        status=StatusConvite.APROVADO, bolsa__coordenador_area__usuario=usuario
+    ).select_related("aluno", "bolsa__projeto", "coordenador_solicitante")
+
+
+class VinculosDiretosAreaView(generics.ListAPIView):
+    """Vínculos diretos aprovados nas bolsas da área (aba de Movimentações)."""
+
+    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+    serializer_class = VinculoDiretoDaAreaSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return _vinculos_diretos_da_area(self.request.user).order_by("-data_decisao")
+
+
+class CienciaVinculoDiretoView(APIView):
+    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+
+    def post(self, request, pk):
+        convite = get_object_or_404(_vinculos_diretos_da_area(request.user), pk=pk)
+        if convite.ciencia_area_em is None:
+            convite.ciencia_area_em = timezone.now()
+            convite.save(update_fields=["ciencia_area_em"])
+        return Response(VinculoDiretoDaAreaSerializer(convite).data)

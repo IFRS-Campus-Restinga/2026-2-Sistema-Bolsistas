@@ -3,9 +3,10 @@ from importlib import import_module
 from io import StringIO
 from unittest import mock
 
+from django.core import mail
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -179,6 +180,77 @@ class ConstrutorNotificacaoTests(TestCase):
 
         self.assertEqual(list(coordenadores_da_area(TipoBolsa.PESQUISA)), [pesquisa])
         self.assertEqual(set(coordenadores_da_area(TipoBolsa.INDISSOCIAVEL)), {pesquisa, ensino})
+
+
+@override_settings(SISTEMA_URL="https://bolsistas.example.com")
+class EmailNotificacaoTests(TestCase):
+    def setUp(self):
+        self.aluno = usuario("ana", Usuario.Role.ALUNO)
+        self.coord_projeto = usuario("projeto", Usuario.Role.COORDENADOR_PROJETO)
+        self.coord_area = coordenador_area("pesquisa", TipoArea.PESQUISA)
+        self.admin = usuario("admin", Usuario.Role.ADMINISTRADOR)
+
+    def test_coordenadores_recebem_copia_por_email_apos_o_commit(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            Notificacao.para(self.aluno, self.coord_projeto, self.coord_area, self.admin).titulo(
+                "Nova inscrição"
+            ).mensagem("Ana se inscreveu na bolsa.").enviar()
+            self.assertEqual(mail.outbox, [])
+
+        self.assertEqual(
+            sorted(email.to[0] for email in mail.outbox),
+            ["pesquisa@example.com", "projeto@example.com"],
+        )
+        email = mail.outbox[0]
+        self.assertEqual(email.subject, "[Sistema de Bolsistas] Nova inscrição")
+        self.assertIn("Ana se inscreveu na bolsa.", email.body)
+        self.assertIn("https://bolsistas.example.com", email.body)
+
+    def test_cada_coordenador_recebe_so_o_proprio_email(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            Notificacao.enviar_todas(
+                [
+                    Notificacao.para(self.coord_projeto).titulo("A").mensagem("Para o projeto"),
+                    Notificacao.para(self.coord_area).titulo("B").mensagem("Para a área"),
+                ]
+            )
+
+        self.assertEqual([len(email.to) for email in mail.outbox], [1, 1])
+        por_destinatario = {email.to[0]: email.body for email in mail.outbox}
+        self.assertIn("Para o projeto", por_destinatario["projeto@example.com"])
+        self.assertIn("Para a área", por_destinatario["pesquisa@example.com"])
+
+    def test_acao_desfeita_nao_envia_email(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            try:
+                with transaction.atomic():
+                    Notificacao.para(self.coord_projeto).titulo("T").mensagem("M").enviar()
+                    raise RuntimeError
+            except RuntimeError:
+                pass
+
+        self.assertEqual(mail.outbox, [])
+
+    def test_coordenador_sem_email_e_aviso_repetido_nao_geram_email(self):
+        self.coord_projeto.email = None
+        self.coord_projeto.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            Notificacao.para(self.coord_projeto).titulo("T").mensagem("M").enviar()
+            Notificacao.para(self.coord_area).titulo("T").mensagem("M").chave("aviso").enviar()
+            Notificacao.para(self.coord_area).titulo("T").mensagem("M").chave("aviso").enviar()
+
+        self.assertEqual([email.to for email in mail.outbox], [["pesquisa@example.com"]])
+
+    def test_falha_no_envio_nao_quebra_a_acao(self):
+        with (
+            mock.patch("notificacoes.services.get_connection") as conexao,
+            self.assertLogs("notificacoes.services", level="ERROR"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            conexao.return_value.send_messages.side_effect = OSError("SMTP fora do ar")
+            Notificacao.para(self.coord_projeto).titulo("T").mensagem("M").enviar()
+
+        self.assertEqual(NotificacaoModel.objects.count(), 1)
 
 
 class NotificacoesAPITests(APITestCase):

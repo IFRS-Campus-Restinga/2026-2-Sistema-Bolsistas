@@ -45,6 +45,8 @@ class ConviteVinculoDireto(models.Model):
         blank=True,
         related_name="convites_vinculo_direto_analisados",
     )
+    # A coordenação de área só toma ciência do vínculo direto aprovado (Movimentações).
+    ciencia_area_em = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-data_envio_convite"]

@@ -36,6 +36,7 @@ import {
   TextInput,
   useConfirm,
   useToast,
+  useDetalheNoBreadcrumb,
 } from '../components'
 import { enviarEmentaProjeto, validarArquivoEmenta } from '../utils/ementaProjeto'
 import EmentaProjetoCard from './EmentaProjetoCard'
@@ -256,11 +257,11 @@ function ListaProjetos({ onGerenciar }) {
             />
           </FormField>
           <FormActions>
-            <Button variant="danger" onClick={() => setModalAberto(false)} disabled={salvando}>
+            <Button onClick={() => setModalAberto(false)} disabled={salvando}>
               Cancelar
             </Button>
-            <Button variant="accent" onClick={criarProjeto} disabled={!titulo} loading={salvando}>
-              Criar Projeto
+            <Button variant="primary" onClick={criarProjeto} disabled={!titulo} loading={salvando}>
+              Criar projeto
             </Button>
           </FormActions>
         </Modal>
@@ -399,6 +400,7 @@ function ProjetoDetalhe({ projetoId, onVoltar }) {
   const toast = useToast()
 
   const [projeto, setProjeto] = useState(null)
+  useDetalheNoBreadcrumb(projeto?.titulo)
   const [bolsas, setBolsas] = useState([])
   const [editais, setEditais] = useState([])
   const [carregando, setCarregando] = useState(true)

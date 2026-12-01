@@ -1,8 +1,14 @@
+import json
 import re
 from datetime import date
 
+from django.urls import reverse
 from rest_framework import serializers
 
+from server.validators import validar_upload
+
+from .comprovantes import dados_do_comprovante_frequencia
+from .formulario import EXTENSOES_ANEXO
 from .models import Frequencia, SolicitacaoFrequencia
 
 
@@ -28,40 +34,55 @@ def representar_mes(mes):
     return f"{mes:%Y-%m}"
 
 
+class RespostasField(serializers.Field):
+    """Respostas ao formulário: uma lista, ou a mesma lista em JSON (envio com anexo)."""
+
+    default_error_messages = {"invalido": "Envie as respostas como uma lista."}
+
+    def to_internal_value(self, valor):
+        if isinstance(valor, str):
+            try:
+                valor = json.loads(valor or "[]")
+            except ValueError:
+                self.fail("invalido")
+        if not isinstance(valor, list):
+            self.fail("invalido")
+        return valor
+
+    def to_representation(self, valor):
+        return valor
+
+
 class LancamentoFrequenciaSerializer(serializers.Serializer):
+    """Avaliação do mês pelo formulário da área (#574); o formulário decide o pagamento.
+
+    As respostas são conferidas na view, contra o formulário do vínculo."""
+
     vinculo = serializers.IntegerField()
     mes_referencia = MesReferenciaField()
-    registrada = serializers.BooleanField()
+    respostas = RespostasField()
+    anexo = serializers.FileField(required=False, allow_null=True)
     observacoes = serializers.CharField(
         max_length=5000, required=False, allow_blank=True, default="", trim_whitespace=True
     )
+    declaracao_aceita = serializers.BooleanField()
+
+    def validate_anexo(self, arquivo):
+        if arquivo:
+            return validar_upload(arquivo, EXTENSOES_ANEXO)
+        return arquivo
 
     def validate(self, attrs):
         attrs["observacoes"] = attrs["observacoes"].strip()
-        if not attrs["registrada"] and not attrs["observacoes"]:
+        if not attrs["declaracao_aceita"]:
             raise serializers.ValidationError(
-                {"observacoes": "Informe nas observações por que a frequência não foi registrada."}
+                {"declaracao_aceita": "Aceite a declaração de responsabilidade para confirmar."}
             )
         return attrs
 
 
-class DecisaoPagamentoSerializer(serializers.Serializer):
-    autorizar = serializers.BooleanField()
-    justificativa = serializers.CharField(
-        max_length=5000,
-        required=False,
-        allow_blank=True,
-        default="",
-        trim_whitespace=True,
-    )
-
-    def validate(self, attrs):
-        attrs["justificativa"] = attrs["justificativa"].strip()
-        if not attrs["autorizar"] and not attrs["justificativa"]:
-            raise serializers.ValidationError(
-                {"justificativa": "Informe o motivo da negação do pagamento."}
-            )
-        return attrs
+class MotivoReaberturaSerializer(serializers.Serializer):
+    motivo = serializers.CharField(max_length=5000, trim_whitespace=True)
 
 
 class CriacaoSolicitacaoFrequenciaSerializer(serializers.Serializer):
@@ -80,6 +101,10 @@ class FrequenciaSerializer(serializers.ModelSerializer):
         source="get_status_pagamento_display", read_only=True
     )
     lancada_por_nome = serializers.CharField(source="lancada_por.nome", read_only=True)
+    protocolo = serializers.CharField(read_only=True)
+    aguarda_area = serializers.BooleanField(read_only=True)
+    comprovante = serializers.SerializerMethodField()
+    anexo_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Frequencia
@@ -99,10 +124,26 @@ class FrequenciaSerializer(serializers.ModelSerializer):
             "status_pagamento_display",
             "justificativa_pagamento",
             "pagamento_decidido_em",
+            "respostas",
+            "nome_original_anexo",
+            "anexo_url",
+            "solicitada_pela_area",
+            "autorizacao_area_em",
+            "protocolo",
+            "aguarda_area",
+            "comprovante",
         ]
 
     def get_status_display(self, frequencia):
         return frequencia.status.label
+
+    def get_comprovante(self, frequencia):
+        return dados_do_comprovante_frequencia(frequencia)
+
+    def get_anexo_url(self, frequencia):
+        if not frequencia.anexo:
+            return None
+        return reverse("frequencias:anexo", kwargs={"pk": frequencia.pk})
 
 
 class SolicitacaoFrequenciaSerializer(serializers.ModelSerializer):

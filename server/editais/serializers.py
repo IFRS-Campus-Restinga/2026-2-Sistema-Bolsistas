@@ -68,6 +68,8 @@ def validar_cronograma(attrs, instance=None, obrigatorio=False):
 class EditalSerializer(serializers.ModelSerializer):
     prazo_inscricao_encerrado = serializers.SerializerMethodField()
     total_bolsas = serializers.SerializerMethodField()
+    cronograma = serializers.SerializerMethodField()
+    modelo_termo_desligamento = serializers.SerializerMethodField()
 
     class Meta:
         model = Edital
@@ -79,8 +81,10 @@ class EditalSerializer(serializers.ModelSerializer):
             "status",
             "prazo_inscricao_encerrado",
             "total_bolsas",
+            "cronograma",
             *CAMPOS_CRONOGRAMA,
             "dia_limite_frequencia",
+            "modelo_termo_desligamento",
         ]
         read_only_fields = ["id", "status"]
         extra_kwargs = {
@@ -96,6 +100,15 @@ class EditalSerializer(serializers.ModelSerializer):
         # Na lista vem anotado; no detalhe, conta direto.
         total = getattr(edital, "total_bolsas", None)
         return edital.bolsas.count() if total is None else total
+
+    def get_modelo_termo_desligamento(self, edital):
+        from bolsistas.encerramento import representar_modelo
+
+        return representar_modelo(edital, self.context.get("request"))
+
+    def get_cronograma(self, edital):
+        """Fases com a atual calculada no servidor, para o cartão do edital."""
+        return edital.fases_do_cronograma()
 
     def get_prazo_inscricao_encerrado(self, edital):
         if edital.data_fechamento_inscricoes is None:
@@ -270,15 +283,27 @@ class ValoresBolsaEditalSerializer(serializers.Serializer):
                 erros.append(f"A combinação {tipo} foi informada mais de uma vez.")
                 continue
             vistos.add(tipo.id)
-            if item["valor_mensal"] > tipo.valor_maximo:
-                erros.append(
-                    f"O valor de {tipo} não pode passar do máximo institucional "
-                    f"(R$ {tipo.valor_maximo})."
-                )
+            # US95: qualquer valor positivo; o do catálogo é só referência.
             item["tipo"] = tipo
         if erros:
             raise serializers.ValidationError(erros)
         return valores
+
+
+def representar_catalogo():
+    """As 9 combinações, sem valores: a matriz do edital novo (US95)."""
+    return [
+        {
+            "tipo_bolsa_modalidade": tipo.id,
+            "modalidade": tipo.modalidade,
+            "modalidade_display": tipo.get_modalidade_display(),
+            "carga_horaria_semanal": tipo.carga_horaria_semanal,
+            "valor_maximo": f"{tipo.valor_maximo:.2f}",
+            "disponivel": False,
+            "valor_mensal": None,
+        }
+        for tipo in TipoBolsaModalidade.objects.all()
+    ]
 
 
 def representar_valores_bolsa(edital):

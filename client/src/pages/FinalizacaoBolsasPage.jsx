@@ -1,32 +1,38 @@
 import { useEffect, useState } from 'react'
 import { bolsasFetch, bolsistasFetch } from '../api'
 import {
-  AcoesCell,
   Alert,
-  Badge,
+  Button,
   DataTable,
-  FormField,
+  Hint,
   PageHeader,
-  Select,
+  Prazo,
+  StatusPill,
+  Tabs,
   useToast,
+  Termo,
 } from '../components'
-import { formatarData, formatarDataHora } from '../utils/dataHora'
+import { formatarData } from '../utils/dataHora'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 
-function plural(quantidade, singular, pluralizado) {
-  return quantidade === 1 ? singular : pluralizado
-}
+const EM_ANDAMENTO = ['ABERTA', 'EM_SELECAO', 'PREENCHIDA']
 
-function Bolsa({ bolsa }) {
+function Bolsa({ bolsa, comEdital }) {
   return (
-    <div className="text-left">
-      <p className="font-medium text-gray-900">
-        {bolsa.modalidade_display} · {bolsa.carga_horaria_semanal}h
-      </p>
-      <p className="text-xs text-gray-400">
-        {bolsa.projeto_titulo} · {bolsa.edital_ano_codigo}
-      </p>
-    </div>
+    <span>
+      <span className="block font-medium text-gray-900">
+        {bolsa.modalidade} · {bolsa.carga_horaria_semanal}h
+      </span>
+      <span className="text-xs text-gray-500">
+        {bolsa.projeto_titulo}
+        {comEdital && (
+          <>
+            {' '}
+            · <span className="font-mono">{bolsa.edital_ano_codigo}</span>
+          </>
+        )}
+      </span>
+    </span>
   )
 }
 
@@ -34,59 +40,87 @@ function Bolsa({ bolsa }) {
 function ForaDoPrazo({ bolsa }) {
   const nomes = bolsa.relatorios_fora_do_prazo
   if (nomes.length === 0) return null
-  return <Badge status="PENDENTE" label={`Relatório fora do prazo: ${nomes.join(', ')}`} />
-}
-
-function Bolsistas({ bolsa }) {
   return (
-    <div className="flex flex-col items-start gap-1">
-      <span>{bolsa.bolsistas_nomes.join(', ') || '—'}</span>
-      <ForaDoPrazo bolsa={bolsa} />
-    </div>
+    <StatusPill
+      size="sm"
+      status="PENDENTE"
+      label={`Relatório fora do prazo: ${nomes.join(', ')}`}
+    />
   )
 }
 
 function Vigencia({ bolsa }) {
+  if (!bolsa.data_fim_vigencia) return <span className="text-gray-400">Não definida</span>
+  const dias = bolsa.dias_ate_fim_vigencia
   return (
-    <div className="flex flex-col items-start gap-1">
-      <span className="whitespace-nowrap">
-        {bolsa.data_fim_vigencia ? `até ${formatarData(bolsa.data_fim_vigencia)}` : 'Não definida'}
-      </span>
-      {bolsa.prazo_relatorio_encerrado && (
-        <Badge status="REPROVADO" label="Prazo do relatório encerrado" />
+    <span>
+      <span className="block tabular-nums">até {formatarData(bolsa.data_fim_vigencia)}</span>
+      {dias < 0 ? (
+        <span className="text-xs text-red-600">Vigência encerrada</span>
+      ) : (
+        <Prazo dias={dias} prefixo="Termina" />
       )}
-    </div>
+    </span>
   )
 }
 
 function Situacao({ bolsa }) {
   if (bolsa.pode_finalizar) {
-    return <Badge status="APROVADO" label="Pronta para finalizar" />
+    return <StatusPill label="Pronta para finalizar" tone="success" />
+  }
+  const total = bolsa.motivos_bloqueio.length
+  return (
+    <span title={bolsa.motivos_bloqueio.join('\n')}>
+      <StatusPill
+        label={`${total} ${total === 1 ? 'pendência' : 'pendências'}`}
+        tone={bolsa.dias_ate_fim_vigencia < 0 ? 'danger' : 'warning'}
+      />
+    </span>
+  )
+}
+
+function Ciencia({ bolsa, onCiencia }) {
+  const [enviando, setEnviando] = useState(false)
+  // Encerrada sem finalização do projeto: foi encerrada pela própria área.
+  if (!bolsa.finalizada_em) {
+    return <span className="text-xs text-gray-400">Encerrada pela coordenação de área</span>
+  }
+  if (bolsa.ciencia_finalizacao_em) {
+    return (
+      <span className="text-xs text-gray-400">
+        Ciente em {formatarData(bolsa.ciencia_finalizacao_em)}
+      </span>
+    )
   }
   return (
-    <ul className="max-w-[340px] list-none text-left text-xs text-gray-500">
-      {bolsa.motivos_bloqueio.map((motivo) => (
-        <li key={motivo}>{motivo}</li>
-      ))}
-    </ul>
+    <Button
+      size="sm"
+      loading={enviando}
+      onClick={async () => {
+        setEnviando(true)
+        try {
+          await onCiencia()
+        } finally {
+          setEnviando(false)
+        }
+      }}
+    >
+      Tomar ciência
+    </Button>
   )
 }
 
 export default function FinalizacaoBolsasPage() {
   const toast = useToast()
-  const [bolsas, setBolsas] = useState([])
-  const [carregando, setCarregando] = useState(true)
+  const [aba, setAba] = useState('finalizadas')
+  const [bolsas, setBolsas] = useState(null)
   const [erro, setErro] = useState('')
-  const [filtro, setFiltro] = useState('finalizadas')
-  const [registrando, setRegistrando] = useState(null)
   const [versao, setVersao] = useState(0)
 
   useEffect(() => {
     let ativo = true
-
-    async function carregar() {
-      try {
-        const response = await bolsistasFetch('/bolsas/')
+    bolsistasFetch('/bolsas/')
+      .then(async (response) => {
         const dados = await response.json().catch(() => null)
         if (!response.ok || !Array.isArray(dados)) {
           throw new Error(mensagemDeErro(dados, 'Não foi possível carregar as bolsas.'))
@@ -95,117 +129,108 @@ export default function FinalizacaoBolsasPage() {
           setBolsas(dados)
           setErro('')
         }
-      } catch (error) {
-        if (ativo) setErro(error.message)
-      } finally {
-        if (ativo) setCarregando(false)
-      }
-    }
-
-    carregar()
+      })
+      .catch((e) => {
+        if (ativo) setErro(e.message)
+      })
     return () => {
       ativo = false
     }
   }, [versao])
 
   async function tomarCiencia(bolsa) {
-    setRegistrando(bolsa.id)
-    try {
-      const response = await bolsasFetch(`/${bolsa.id}/ciencia-finalizacao/`, { method: 'POST' })
-      const dados = await response.json().catch(() => null)
-      if (!response.ok) {
-        throw new Error(mensagemDeErro(dados, 'Não foi possível registrar a ciência.'))
-      }
-      toast({ message: 'Ciência registrada.', tone: 'success' })
-      setVersao((atual) => atual + 1)
-    } catch (error) {
-      toast({ message: error.message, tone: 'error' })
-    } finally {
-      setRegistrando(null)
+    const response = await bolsasFetch(`/${bolsa.id}/ciencia-finalizacao/`, { method: 'POST' })
+    const dados = await response.json().catch(() => null)
+    if (!response.ok) {
+      toast({
+        message: mensagemDeErro(dados, 'Não foi possível registrar a ciência.'),
+        tone: 'error',
+      })
+      return
     }
+    toast({ message: 'Ciência registrada.', tone: 'success' })
+    setVersao((atual) => atual + 1)
   }
 
-  const finalizadas = bolsas
+  const lista = bolsas ?? []
+  const finalizadas = lista
     .filter((bolsa) => bolsa.status === 'ENCERRADA')
     .sort((a, b) => (b.finalizada_em ?? '').localeCompare(a.finalizada_em ?? ''))
-  const andamento = bolsas.filter((bolsa) => bolsa.status !== 'ENCERRADA')
+  const andamento = lista
+    .filter((bolsa) => EM_ANDAMENTO.includes(bolsa.status))
+    .sort((a, b) => (a.data_fim_vigencia ?? '9').localeCompare(b.data_fim_vigencia ?? '9'))
   const semCiencia = finalizadas.filter(
     (bolsa) => bolsa.finalizada_em && !bolsa.ciencia_finalizacao_em
   ).length
 
   const linhasFinalizadas = finalizadas.map((bolsa) => [
-    <Bolsa key="bolsa" bolsa={bolsa} />,
-    <Bolsistas key="bolsistas" bolsa={bolsa} />,
-    bolsa.finalizada_em ? bolsa.finalizada_por_nome : '—',
-    bolsa.finalizada_em ? formatarDataHora(bolsa.finalizada_em) : '—',
-    // Encerradas antes da finalização pelo projeto foram encerradas pela própria área.
-    !bolsa.finalizada_em ? (
-      <span key="ciencia" className="text-xs text-gray-400">
-        Encerrada pela coordenação de área
-      </span>
-    ) : bolsa.ciencia_finalizacao_em ? (
-      <span key="ciencia" className="text-xs text-gray-400">
-        Ciente em {formatarDataHora(bolsa.ciencia_finalizacao_em)}
-      </span>
-    ) : (
-      <AcoesCell
-        key="ciencia"
-        ocupado={registrando === bolsa.id}
-        acoes={[{ label: 'Tomar ciência', variant: 'accent', onClick: () => tomarCiencia(bolsa) }]}
-      />
-    ),
+    <Bolsa key="bolsa" bolsa={bolsa} comEdital />,
+    <span key="bolsistas" className="flex flex-col items-start gap-1">
+      {bolsa.bolsistas_nomes.join(', ') || '—'}
+      <ForaDoPrazo bolsa={bolsa} />
+    </span>,
+    bolsa.finalizada_por_nome || bolsa.coordenador_projeto_nome,
+    bolsa.finalizada_em ? formatarData(bolsa.finalizada_em) : '—',
+    <div key="ciencia" className="text-right">
+      <Ciencia bolsa={bolsa} onCiencia={() => tomarCiencia(bolsa)} />
+    </div>,
   ])
 
   const linhasAndamento = andamento.map((bolsa) => [
     <Bolsa key="bolsa" bolsa={bolsa} />,
     bolsa.coordenador_projeto_nome,
     <Vigencia key="vigencia" bolsa={bolsa} />,
-    <div key="relatorios" className="flex flex-col items-start gap-1">
-      <span className="whitespace-nowrap">
-        <strong className="text-gray-900">{bolsa.relatorios_aprovados}</strong> de{' '}
-        {bolsa.total_bolsistas} {plural(bolsa.total_bolsistas, 'aprovado', 'aprovados')}
+    <span key="relatorios" className="flex flex-col items-start gap-1">
+      <span className="tabular-nums">
+        {bolsa.relatorios_aprovados}/{bolsa.total_bolsistas} aprovados
       </span>
       <ForaDoPrazo bolsa={bolsa} />
-    </div>,
+    </span>,
     <Situacao key="situacao" bolsa={bolsa} />,
   ])
 
   return (
     <>
-      <PageHeader title="Finalização de Bolsas" />
-
+      <PageHeader
+        title="Finalização de bolsas"
+        description={
+          <>
+            Os coordenadores de projeto fazem a <Termo id="finalizacao">finalização</Termo>. Aqui
+            você <Termo id="ciencia">toma ciência</Termo> e acompanha o andamento.
+          </>
+        }
+      />
       {erro && <Alert tone="error">{erro}</Alert>}
 
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <FormField label="Bolsas" className="mb-0 min-w-[260px]">
-          <Select value={filtro} onChange={(event) => setFiltro(event.target.value)}>
-            <option value="finalizadas">
-              Finalizadas{semCiencia > 0 ? ` (${semCiencia} aguardando ciência)` : ''}
-            </option>
-            <option value="andamento">Em andamento ({andamento.length})</option>
-          </Select>
-        </FormField>
-        <p className="max-w-[560px] pb-2.5 text-sm text-gray-500">
-          {filtro === 'finalizadas'
-            ? 'Os coordenadores de projeto finalizam as bolsas. Tome ciência de cada finalização.'
-            : 'Somente leitura: a finalização é feita pelo coordenador do projeto quando não há pendências.'}
-        </p>
-      </div>
+      <Tabs
+        value={aba}
+        onChange={setAba}
+        tabs={[
+          { id: 'finalizadas', label: 'Finalizadas', count: semCiencia },
+          { id: 'andamento', label: 'Em andamento', count: andamento.length },
+        ]}
+      />
 
-      {filtro === 'finalizadas' ? (
+      {aba === 'finalizadas' ? (
         <DataTable
-          columns={['Bolsa', 'Bolsistas', 'Finalizada por', 'Em', 'Ciência']}
+          columns={['Bolsa', 'Bolsistas', 'Finalizada por', 'Em', '']}
           rows={linhasFinalizadas}
-          loading={carregando}
-          emptyMessage="Nenhuma bolsa da sua área foi finalizada ainda."
+          loading={!bolsas && !erro}
+          emptyMessage="Nenhuma bolsa da área foi finalizada ainda."
         />
       ) : (
-        <DataTable
-          columns={['Bolsa', 'Coordenador do projeto', 'Vigência', 'Relatórios finais', 'Situação']}
-          rows={linhasAndamento}
-          loading={carregando}
-          emptyMessage="Nenhuma bolsa com bolsistas em andamento na sua área."
-        />
+        <>
+          <Hint>
+            Somente leitura: a finalização é feita pelo coordenador do projeto quando não há
+            pendências.
+          </Hint>
+          <DataTable
+            columns={['Bolsa', 'Coordenador', 'Vigência', 'Relatórios finais', 'Situação']}
+            rows={linhasAndamento}
+            loading={!bolsas && !erro}
+            emptyMessage="Nenhuma bolsa em andamento na área."
+          />
+        </>
       )}
     </>
   )

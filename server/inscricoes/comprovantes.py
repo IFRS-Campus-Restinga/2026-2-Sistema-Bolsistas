@@ -1,4 +1,4 @@
-"""Comprovante de inscrição (US91): os mesmos dados na tela e no PDF para download."""
+"""Comprovantes de inscrição e de recurso (US91): os mesmos dados na tela e no PDF."""
 
 from io import BytesIO
 
@@ -6,9 +6,10 @@ from django.utils import timezone
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
+from reportlab.lib.utils import simpleSplit
 from reportlab.pdfgen import canvas
 
-from .models import StatusInscricao
+from .models import StatusInscricao, StatusRecurso
 
 # Como a situação aparece no comprovante; o que não estiver aqui usa o rótulo do status.
 SITUACAO_NO_COMPROVANTE = {StatusInscricao.PENDENTE: "Aguardando homologação"}
@@ -53,6 +54,54 @@ def dados_do_comprovante(inscricao):
     }
 
 
+SITUACAO_DO_RECURSO = {
+    StatusRecurso.PENDENTE: ("EM_ANALISE", "Em análise"),
+    StatusRecurso.DEFERIDO: ("DEFERIDO", "Deferido"),
+    StatusRecurso.INDEFERIDO: ("INDEFERIDO", "Indeferido"),
+}
+
+
+def protocolo_do_recurso(recurso):
+    """REC-AAAAMMDD-NNN: data de envio e número do recurso."""
+    enviado = timezone.localtime(recurso.criado_em)
+    return f"REC-{enviado:%Y%m%d}-{recurso.pk:03d}"
+
+
+def dados_do_comprovante_recurso(recurso):
+    inscricao = recurso.inscricao
+    aluno = inscricao.aluno
+    perfil = getattr(aluno, "perfil_aluno", None)
+    bolsa = inscricao.bolsa
+    enviado = timezone.localtime(recurso.criado_em)
+    status, rotulo = SITUACAO_DO_RECURSO.get(recurso.status, (recurso.status, recurso.status))
+    return {
+        "titulo": "Comprovante de recurso",
+        "protocolo": protocolo_do_recurso(recurso),
+        "emitido_em": timezone.localdate(),
+        "linhas": [
+            {"rotulo": "Requerente", "valor": aluno.nome or aluno.username},
+            {"rotulo": "Matrícula", "valor": (perfil.matricula if perfil else "") or "—"},
+            {"rotulo": "Bolsa", "valor": f"{bolsa.modalidade} · {bolsa.carga_horaria_semanal}h"},
+            {"rotulo": "Projeto", "valor": bolsa.projeto.titulo},
+            {"rotulo": "Inscrição", "valor": protocolo_da_inscricao(inscricao) or "—"},
+            {"rotulo": "Enviado em", "valor": f"{enviado:%d/%m/%Y às %H:%M}"},
+            *(
+                [
+                    {
+                        "rotulo": "Editado em",
+                        "valor": f"{timezone.localtime(recurso.editado_em):%d/%m/%Y às %H:%M}",
+                    }
+                ]
+                if recurso.editado_em
+                else []
+            ),
+        ],
+        "situacao": {"status": status, "rotulo": rotulo},
+        "documentos": [anexo.nome_original for anexo in recurso.anexos.all()],
+        "rodape": RODAPE,
+    }
+
+
 # Cores do design system (zinc e o verde IF).
 CINZA_TEXTO = colors.HexColor("#18181b")
 CINZA_SUAVE = colors.HexColor("#71717a")
@@ -84,8 +133,15 @@ def desenhar_marca_if(pdf, x, y_topo, altura):
 
 
 def pdf_do_comprovante(inscricao):
+    return pdf_de_comprovante(dados_do_comprovante(inscricao))
+
+
+def pdf_do_comprovante_recurso(recurso):
+    return pdf_de_comprovante(dados_do_comprovante_recurso(recurso))
+
+
+def pdf_de_comprovante(dados):
     """PDF de uma página no layout do comprovante da tela."""
-    dados = dados_do_comprovante(inscricao)
     buffer = BytesIO()
     pdf = canvas.Canvas(buffer, pagesize=A4)
     pdf.setTitle(f"{dados['titulo']} {dados['protocolo']}")
@@ -127,21 +183,52 @@ def pdf_do_comprovante(inscricao):
         limite = 46
         pdf.drawString(x, y - 5 * mm, valor if len(valor) <= limite else f"{valor[: limite - 1]}…")
 
-    # Documentos anexados.
-    y -= 16 * mm
-    pdf.setStrokeColor(CINZA_BORDA)
-    pdf.setDash(2, 2)
-    pdf.line(margem, y, margem + caixa_largura, y)
-    pdf.setDash()
-    y -= 7 * mm
-    pdf.setFont("Helvetica", 8.5)
-    pdf.setFillColor(CINZA_SUAVE)
-    pdf.drawString(margem + 5 * mm, y, "Documentos anexados")
-    pdf.setFont("Helvetica", 10)
-    pdf.setFillColor(CINZA_TEXTO)
-    for documento in dados["documentos"] or ["Nenhum documento anexado."]:
+    y -= 9 * mm
+
+    def secao(titulo):
+        nonlocal y
+        y -= 7 * mm
+        pdf.setStrokeColor(CINZA_BORDA)
+        pdf.setDash(2, 2)
+        pdf.line(margem, y, margem + caixa_largura, y)
+        pdf.setDash()
+        y -= 7 * mm
+        pdf.setFont("Helvetica", 8.5)
+        pdf.setFillColor(CINZA_SUAVE)
+        pdf.drawString(margem + 5 * mm, y, titulo)
+        pdf.setFont("Helvetica", 10)
+        pdf.setFillColor(CINZA_TEXTO)
+
+    def paragrafo(texto, fonte="Helvetica"):
+        nonlocal y
+        for linha in simpleSplit(texto, fonte, 10, caixa_largura - 10 * mm):
+            y -= 5 * mm
+            pdf.setFont(fonte, 10)
+            pdf.drawString(margem + 5 * mm, y, linha)
+
+    # Textos livres (motivo, observação do coordenador), quando houver.
+    for observacao in dados.get("observacoes", []):
+        secao(observacao["titulo"])
+        paragrafo(observacao["texto"])
+
+    # Documentos anexados (inscrição e recurso).
+    if "documentos" in dados:
+        secao("Documentos anexados")
+        for documento in dados["documentos"] or ["Nenhum documento anexado."]:
+            y -= 6 * mm
+            pdf.drawString(
+                margem + 5 * mm, y, f"•  {documento}" if dados["documentos"] else documento
+            )
+
+    # Declaração aceita pelo requerente.
+    declaracao = dados.get("declaracao")
+    if declaracao:
+        secao("Declaração")
+        paragrafo(f"“{declaracao['texto']}”", "Helvetica-Oblique")
         y -= 6 * mm
-        pdf.drawString(margem + 5 * mm, y, f"•  {documento}" if dados["documentos"] else documento)
+        pdf.setFont("Helvetica", 8.5)
+        pdf.setFillColor(CINZA_SUAVE)
+        pdf.drawString(margem + 5 * mm, y, f"Aceita por {declaracao['por']} em {declaracao['em']}")
 
     # Rodapé com a data de emissão.
     y -= 12 * mm

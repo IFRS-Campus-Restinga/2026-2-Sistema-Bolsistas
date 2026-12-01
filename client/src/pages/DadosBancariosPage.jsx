@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react'
 import { dadosBancariosFetch } from '../api'
 import {
+  AutorizacaoDados,
   Alert,
   Button,
+  Card,
   Carregando,
   FileField,
-  FormActions,
   FormField,
   PageHeader,
   TextInput,
+  useVisualizador,
 } from '../components'
 
 function mensagemErro(dados, mensagemPadrao) {
@@ -21,49 +23,53 @@ function mensagemErro(dados, mensagemPadrao) {
   return mensagens.join(' ') || mensagemPadrao
 }
 
-export default function DadosBancariosPage() {
-  const [form, setForm] = useState({
-    matricula: '',
-    curso: '',
-    cpf: '',
-    banco: '',
-    agencia: '',
-    conta: '',
-  })
+const VAZIO = { banco: '', agencia: '', conta: '' }
+
+/**
+ * Meu cadastro: a conta bancária do aluno. A identificação (matrícula, CPF, curso) fica em
+ * Identificação; as duas juntas liberam a indicação como bolsista.
+ */
+export default function DadosBancariosPage({ onNav }) {
+  const [form, setForm] = useState(VAZIO)
   const [comprovante, setComprovante] = useState(null)
   const [comprovanteUrl, setComprovanteUrl] = useState(null)
-  const [cadastroCompleto, setCadastroCompleto] = useState(false)
   const [cadastroExistente, setCadastroExistente] = useState(false)
+  const [identificacaoCompleta, setIdentificacaoCompleta] = useState(true)
   const [carregando, setCarregando] = useState(true)
   const [salvando, setSalvando] = useState(false)
+  const [autorizacao, setAutorizacao] = useState({ em: null, texto: '' })
+  const [aceite, setAceite] = useState(false)
   const [erro, setErro] = useState('')
   const [sucesso, setSucesso] = useState('')
+  const [removido, setRemovido] = useState(false)
+  const [visualizar, visualizador] = useVisualizador()
 
   useEffect(() => {
     let ativo = true
 
     async function carregar() {
       try {
-        const response = await dadosBancariosFetch('/')
+        const [response, rIdentificacao] = await Promise.all([
+          dadosBancariosFetch('/'),
+          dadosBancariosFetch('/identificacao/'),
+        ])
         const dados = await response.json().catch(() => ({}))
+        const identificacao = await rIdentificacao.json().catch(() => null)
 
         if (!response.ok) {
           throw new Error(mensagemErro(dados, 'Não foi possível carregar os dados bancários.'))
         }
-
         if (!ativo) return
 
         setForm({
-          matricula: dados.matricula || '',
-          curso: dados.curso || '',
-          cpf: dados.cpf || '',
           banco: dados.banco || '',
           agencia: dados.agencia || '',
           conta: dados.conta || '',
         })
         setComprovanteUrl(dados.comprovante_url)
-        setCadastroCompleto(dados.cadastro_completo)
         setCadastroExistente(Boolean(dados.id))
+        setAutorizacao({ em: dados.autorizacao_dados_em, texto: dados.texto_autorizacao_dados })
+        setIdentificacaoCompleta(Boolean(identificacao?.identificacao_completa))
       } catch (error) {
         if (ativo) setErro(error.message)
       } finally {
@@ -72,7 +78,6 @@ export default function DadosBancariosPage() {
     }
 
     carregar()
-
     return () => {
       ativo = false
     }
@@ -80,11 +85,7 @@ export default function DadosBancariosPage() {
 
   function atualizarCampo(event) {
     const { name, value } = event.target
-
-    setForm((atual) => ({
-      ...atual,
-      [name]: value,
-    }))
+    setForm((atual) => ({ ...atual, [name]: value }))
     setErro('')
     setSucesso('')
   }
@@ -95,7 +96,7 @@ export default function DadosBancariosPage() {
     setErro('')
     setSucesso('')
 
-    if (!comprovante && !comprovanteUrl) {
+    if (!comprovante && (!comprovanteUrl || removido)) {
       setErro('Envie um comprovante bancário.')
       setSalvando(false)
       return
@@ -103,39 +104,25 @@ export default function DadosBancariosPage() {
 
     try {
       const body = new FormData()
-      body.append('matricula', form.matricula)
-      body.append('curso', form.curso)
-      body.append('cpf', form.cpf)
       body.append('banco', form.banco)
       body.append('agencia', form.agencia)
       body.append('conta', form.conta)
+      if (comprovante) body.append('comprovante', comprovante)
+      body.append('autoriza_uso_dados', aceite ? 'true' : 'false')
 
-      if (comprovante) {
-        body.append('comprovante', comprovante)
-      }
-
-      const response = await dadosBancariosFetch('/', {
-        method: 'PUT',
-        body,
-      })
+      const response = await dadosBancariosFetch('/', { method: 'PUT', body })
       const dados = await response.json().catch(() => ({}))
 
       if (!response.ok) {
         throw new Error(mensagemErro(dados, 'Não foi possível salvar os dados bancários.'))
       }
 
-      setForm({
-        matricula: dados.matricula,
-        curso: dados.curso,
-        cpf: dados.cpf,
-        banco: dados.banco,
-        agencia: dados.agencia,
-        conta: dados.conta,
-      })
+      setForm({ banco: dados.banco, agencia: dados.agencia, conta: dados.conta })
       setComprovante(null)
+      setRemovido(false)
       setComprovanteUrl(dados.comprovante_url)
-      setCadastroCompleto(dados.cadastro_completo)
       setCadastroExistente(true)
+      setAutorizacao({ em: dados.autorizacao_dados_em, texto: dados.texto_autorizacao_dados })
       setSucesso(`Dados bancários ${cadastroExistente ? 'atualizados' : 'salvos'} com sucesso.`)
     } catch (error) {
       setErro(error.message)
@@ -144,120 +131,127 @@ export default function DadosBancariosPage() {
     }
   }
 
+  // O comprovante já enviado aparece no campo até o bolsista trocar ou remover.
+  const nomeDoArquivo =
+    comprovante?.name || (comprovanteUrl && !removido ? 'Comprovante enviado' : '')
+
+  function visualizarComprovante() {
+    visualizar({
+      label: 'Comprovante bancário',
+      fileName: comprovante?.name || 'comprovante bancário',
+      url: comprovante ? URL.createObjectURL(comprovante) : comprovanteUrl,
+    })
+  }
+
   return (
     <>
-      <PageHeader title="Dados Bancários" />
+      <PageHeader
+        title="Dados bancários"
+        description="A conta deve estar no seu nome (CPF do bolsista)."
+      />
 
-      <p className="max-w-[760px]">
-        Estes dados são obrigatórios antes que o Coordenador de Projeto possa indicá-lo como titular
-        de uma bolsa. A conta cadastrada precisa ser de sua própria titularidade.
-      </p>
+      <div className="max-w-xl">
+        {!carregando && !identificacaoCompleta && (
+          <Alert tone="warning">
+            Sua identificação está incompleta (matrícula, CPF ou curso).{' '}
+            <button
+              type="button"
+              onClick={() => onNav?.('identificacao')}
+              className="cursor-pointer border-0 bg-transparent p-0 font-medium text-inherit underline"
+            >
+              Completar identificação
+            </button>
+          </Alert>
+        )}
+        {!carregando && !cadastroExistente && (
+          <Alert tone="warning">
+            Cadastre a conta para poder ser indicado(a) como bolsista: banco, agência, conta e
+            comprovante.
+          </Alert>
+        )}
+        {erro && <Alert tone="error">{erro}</Alert>}
+        {sucesso && <Alert tone="success">{sucesso}</Alert>}
 
-      {!cadastroCompleto && !carregando && (
-        <Alert tone="error">
-          Matrícula, curso, CPF, banco, agência, conta e comprovante devem ser informados para
-          concluir o cadastro.
-        </Alert>
-      )}
-
-      {erro && <Alert tone="error">{erro}</Alert>}
-      {sucesso && <Alert tone="success">{sucesso}</Alert>}
-
-      {carregando ? (
-        <Carregando texto="Carregando dados bancários..." />
-      ) : (
-        <form onSubmit={salvar} className="mt-4 max-w-[420px] rounded-xl bg-white p-5.5">
-          <FormField label="Matrícula">
-            <TextInput
-              name="matricula"
-              value={form.matricula}
-              placeholder="Ex.: 2026000001"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              maxLength={11}
-              required
-            />
-          </FormField>
-
-          <FormField label="Curso">
-            <TextInput
-              name="curso"
-              value={form.curso}
-              placeholder="Ex.: Engenharia de Software"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              maxLength={150}
-              required
-            />
-          </FormField>
-
-          <FormField label="CPF">
-            <TextInput
-              name="cpf"
-              value={form.cpf}
-              placeholder="Ex.: 000.000.000-00"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              maxLength={14}
-              required
-            />
-          </FormField>
-
-          <FormField label="Banco">
-            <TextInput
-              name="banco"
-              value={form.banco}
-              placeholder="Ex.: Banco do Brasil"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              required
-            />
-          </FormField>
-
-          <FormField label="Agência">
-            <TextInput
-              name="agencia"
-              value={form.agencia}
-              placeholder="Ex.: 1234-5"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              required
-              pattern="[0-9]+(-[0-9Xx])?"
-              title="Use somente números e, se necessário, hífen antes do dígito."
-            />
-          </FormField>
-
-          <FormField label="Conta">
-            <TextInput
-              name="conta"
-              value={form.conta}
-              placeholder="Ex.: 67890-1"
-              onChange={atualizarCampo}
-              disabled={salvando}
-              required
-              pattern="[0-9]+(-[0-9Xx])?"
-              title="Use somente números e, se necessário, hífen antes do dígito."
-            />
-          </FormField>
-
-          <FormField label="Comprovante bancário (cartão, extrato etc.)">
-            <FileField
-              value={comprovante?.name || ''}
-              onChange={setComprovante}
-              accept=".pdf,.jpg,.jpeg,.png"
-              disabled={salvando}
-            />
-
-            {comprovanteUrl && !comprovante && <a href={comprovanteUrl}>Ver comprovante enviado</a>}
-          </FormField>
-
-          <FormActions>
-            <Button type="submit" variant="accent" loading={salvando}>
-              {cadastroExistente ? 'Atualizar' : 'Salvar'}
-            </Button>
-          </FormActions>
-        </form>
-      )}
+        {carregando ? (
+          <Carregando texto="Carregando dados bancários..." />
+        ) : (
+          <form onSubmit={salvar}>
+            <Card>
+              <FormField label="Banco">
+                <TextInput
+                  name="banco"
+                  value={form.banco}
+                  placeholder="Ex.: Banco do Brasil"
+                  onChange={atualizarCampo}
+                  disabled={salvando}
+                  required
+                />
+              </FormField>
+              <div className="grid grid-cols-2 gap-x-4">
+                <FormField label="Agência">
+                  <TextInput
+                    name="agencia"
+                    value={form.agencia}
+                    placeholder="Ex.: 1234-5"
+                    onChange={atualizarCampo}
+                    disabled={salvando}
+                    required
+                    pattern="[0-9]+(-[0-9Xx])?"
+                    title="Use somente números e, se necessário, hífen antes do dígito."
+                  />
+                </FormField>
+                <FormField label="Conta corrente">
+                  <TextInput
+                    name="conta"
+                    value={form.conta}
+                    placeholder="Ex.: 67890-1"
+                    onChange={atualizarCampo}
+                    disabled={salvando}
+                    required
+                    pattern="[0-9]+(-[0-9Xx])?"
+                    title="Use somente números e, se necessário, hífen antes do dígito."
+                  />
+                </FormField>
+              </div>
+              <FormField
+                label="Comprovante bancário"
+                hint="Extrato ou cartão com nome, agência e conta visíveis (PDF ou imagem)."
+              >
+                <FileField
+                  value={nomeDoArquivo}
+                  onChange={(arquivo) => {
+                    setComprovante(arquivo)
+                    if (!arquivo) setRemovido(true)
+                    setErro('')
+                    setSucesso('')
+                  }}
+                  accept=".pdf,.jpg,.jpeg,.png"
+                  disabled={salvando}
+                  onPreview={nomeDoArquivo ? visualizarComprovante : undefined}
+                />
+              </FormField>
+              <AutorizacaoDados
+                autorizadoEm={autorizacao.em}
+                texto={autorizacao.texto}
+                aceite={aceite}
+                onChange={setAceite}
+                disabled={salvando}
+              />
+              <div className="flex justify-end">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  loading={salvando}
+                  disabled={!autorizacao.em && !aceite}
+                >
+                  {cadastroExistente ? 'Salvar alterações' : 'Salvar'}
+                </Button>
+              </div>
+            </Card>
+          </form>
+        )}
+      </div>
+      {visualizador}
     </>
   )
 }

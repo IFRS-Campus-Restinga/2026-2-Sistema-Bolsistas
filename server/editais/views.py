@@ -1,19 +1,31 @@
 from django.db import transaction
 from django.db.models import Count, Q
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
-from rest_framework import generics
+from rest_framework import generics, serializers
 from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import Usuario
-from accounts.permissions import IsAdministrador, IsCoordenadorArea, IsCoordenadorProjeto
+from accounts.permissions import (
+    IsAdministrador,
+    IsAluno,
+    IsCoordenadorArea,
+    IsCoordenadorProjeto,
+)
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria
-from auditoria.services import registrar_log
+from auditoria.services import (
+    justificativa_obrigatoria,
+    registrar_intervencao,
+    registrar_log,
+)
 from bolsas.models import EditalValorBolsa, StatusBolsa, TipoBolsa
+from server.validators import validar_upload
 
-from .models import AlteracaoCronograma, Edital
+from .models import EXTENSOES_MODELO_TERMO_DESLIGAMENTO, AlteracaoCronograma, Edital
 from .serializers import (
     CAMPOS_CRONOGRAMA,
     AlteracaoCronogramaSerializer,
@@ -21,6 +33,7 @@ from .serializers import (
     CronogramaEditalSerializer,
     EditalSerializer,
     ValoresBolsaEditalSerializer,
+    representar_catalogo,
     representar_valores_bolsa,
     validar_cronograma,
 )
@@ -131,7 +144,9 @@ class PublicarEditalView(APIView):
 
 
 class EncerrarEditalView(APIView):
-    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+    """A área encerra o edital; o administrador também pode, como ação corretiva justificada."""
+
+    permission_classes = [IsAuthenticated, IsCoordenadorArea | IsAdministrador]
 
     @transaction.atomic
     def post(self, request, pk):
@@ -139,6 +154,8 @@ class EncerrarEditalView(APIView):
             Edital.objects.select_for_update(),
             pk=pk,
         )
+        administrador = request.user.role == Usuario.Role.ADMINISTRADOR
+        justificativa = justificativa_obrigatoria(request) if administrador else ""
 
         if edital.status != Edital.Status.EM_VIGOR:
             raise ValidationError({"detail": "Somente editais em vigor podem ser encerrados."})
@@ -154,14 +171,70 @@ class EncerrarEditalView(APIView):
         edital.status = Edital.Status.ENCERRADO
         edital.save(update_fields=["status"])
 
+        if administrador:
+            registrar_intervencao(
+                usuario=request.user,
+                entidade=EntidadeAuditoria.EDITAL,
+                entidade_id=edital.pk,
+                descricao=f'Edital "{edital.nome}" encerrado pelo administrador.',
+                justificativa=justificativa,
+            )
+        else:
+            registrar_log(
+                usuario=request.user,
+                acao=AcaoAuditoria.ENCERRAMENTO,
+                entidade=EntidadeAuditoria.EDITAL,
+                entidade_id=edital.pk,
+                descricao=f'Edital "{edital.nome}" encerrado.',
+            )
+
+        return Response(EditalSerializer(edital).data)
+
+
+class ArquivarEditalView(APIView):
+    """Tira o edital encerrado das listas (aparece só em "Mostrar arquivados")."""
+
+    permission_classes = [IsAuthenticated, IsAdministrador]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        edital = get_object_or_404(Edital.objects.select_for_update(), pk=pk)
+        if edital.status != Edital.Status.ENCERRADO:
+            raise ValidationError({"detail": "Somente editais encerrados podem ser arquivados."})
+        edital.status = Edital.Status.ARQUIVADO
+        edital.save(update_fields=["status"])
         registrar_log(
             usuario=request.user,
-            acao=AcaoAuditoria.ENCERRAMENTO,
+            acao=AcaoAuditoria.ATUALIZACAO,
             entidade=EntidadeAuditoria.EDITAL,
             entidade_id=edital.pk,
-            descricao=f'Edital "{edital.nome}" encerrado.',
+            descricao=f'Edital "{edital.nome}" arquivado.',
         )
+        return Response(EditalSerializer(edital).data)
 
+
+class ReabrirEditalView(APIView):
+    """Ação corretiva: o edital encerrado (ou arquivado) volta a ficar em vigor."""
+
+    permission_classes = [IsAuthenticated, IsAdministrador]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        edital = get_object_or_404(Edital.objects.select_for_update(), pk=pk)
+        if edital.status not in (Edital.Status.ENCERRADO, Edital.Status.ARQUIVADO):
+            raise ValidationError(
+                {"detail": "Somente editais encerrados ou arquivados podem ser reabertos."}
+            )
+        justificativa = justificativa_obrigatoria(request)
+        edital.status = Edital.Status.EM_VIGOR
+        edital.save(update_fields=["status"])
+        registrar_intervencao(
+            usuario=request.user,
+            entidade=EntidadeAuditoria.EDITAL,
+            entidade_id=edital.pk,
+            descricao=f'Edital "{edital.nome}" reaberto pelo administrador.',
+            justificativa=justificativa,
+        )
         return Response(EditalSerializer(edital).data)
 
 
@@ -247,7 +320,11 @@ class ValoresBolsaEditalView(APIView):
     def get_permissions(self):
         if self.request.method == "PUT":
             return [IsAuthenticated(), IsCoordenadorArea()]
-        return [IsAuthenticated(), (IsCoordenadorProjeto | IsCoordenadorArea)()]
+        # O administrador consulta os valores no painel do edital.
+        return [
+            IsAuthenticated(),
+            (IsCoordenadorProjeto | IsCoordenadorArea | IsAdministrador)(),
+        ]
 
     def get(self, request, pk):
         edital = get_object_or_404(Edital, pk=pk)
@@ -304,3 +381,89 @@ class ValoresBolsaEditalView(APIView):
         )
 
         return Response(representar_valores_bolsa(edital))
+
+
+class CatalogoBolsasView(APIView):
+    """Combinações de modalidade e carga horária, para a matriz do edital novo (US95)."""
+
+    permission_classes = [IsAuthenticated, IsCoordenadorArea | IsAdministrador]
+
+    def get(self, request):
+        return Response(representar_catalogo())
+
+
+class ModeloTermoDesligamentoView(APIView):
+    """A coordenação de área envia (substitui) ou remove o modelo do termo de desligamento
+    do edital."""
+
+    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+    parser_classes = [MultiPartParser, FormParser]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        edital = get_object_or_404(Edital.objects.select_for_update(), pk=pk)
+        arquivo = request.FILES.get("arquivo")
+        if not arquivo:
+            raise ValidationError({"arquivo": ["Envie o modelo do termo."]})
+        try:
+            arquivo = validar_upload(arquivo, EXTENSOES_MODELO_TERMO_DESLIGAMENTO)
+        except serializers.ValidationError as erro:
+            raise ValidationError({"arquivo": erro.detail}) from None
+        anterior = edital.modelo_termo_desligamento.name
+        edital.modelo_termo_desligamento.save(arquivo.name, arquivo, save=False)
+        edital.nome_original_modelo_termo_desligamento = arquivo.name
+        edital.save(
+            update_fields=["modelo_termo_desligamento", "nome_original_modelo_termo_desligamento"]
+        )
+        if anterior and anterior != edital.modelo_termo_desligamento.name:
+            storage = edital.modelo_termo_desligamento.storage
+            transaction.on_commit(lambda: storage.delete(anterior))
+        registrar_log(
+            usuario=request.user,
+            acao=AcaoAuditoria.ATUALIZACAO,
+            entidade=EntidadeAuditoria.EDITAL,
+            entidade_id=edital.pk,
+            descricao=f'Modelo do termo de desligamento do edital "{edital.nome}" enviado.',
+        )
+        return Response(EditalSerializer(edital, context={"request": request}).data)
+
+    @transaction.atomic
+    def delete(self, request, pk):
+        edital = get_object_or_404(Edital.objects.select_for_update(), pk=pk)
+        if edital.modelo_termo_desligamento:
+            edital.modelo_termo_desligamento.delete(save=False)
+        edital.nome_original_modelo_termo_desligamento = ""
+        edital.save(
+            update_fields=["modelo_termo_desligamento", "nome_original_modelo_termo_desligamento"]
+        )
+        registrar_log(
+            usuario=request.user,
+            acao=AcaoAuditoria.ATUALIZACAO,
+            entidade=EntidadeAuditoria.EDITAL,
+            entidade_id=edital.pk,
+            descricao=f'Modelo do termo de desligamento do edital "{edital.nome}" removido.',
+        )
+        return Response(EditalSerializer(edital, context={"request": request}).data)
+
+
+class ArquivoModeloTermoDesligamentoView(APIView):
+    """Baixa o modelo do termo de desligamento do edital."""
+
+    permission_classes = [
+        IsAuthenticated,
+        IsAluno | IsCoordenadorProjeto | IsCoordenadorArea | IsAdministrador,
+    ]
+
+    def get(self, request, pk):
+        edital = get_object_or_404(Edital, pk=pk)
+        if not edital.modelo_termo_desligamento:
+            raise Http404("O edital não tem modelo do termo de desligamento.")
+        try:
+            aberto = edital.modelo_termo_desligamento.open("rb")
+        except (FileNotFoundError, OSError):
+            raise Http404("Arquivo não encontrado.") from None
+        return FileResponse(
+            aberto,
+            as_attachment=True,
+            filename=edital.nome_original_modelo_termo_desligamento or "modelo-termo-desligamento",
+        )

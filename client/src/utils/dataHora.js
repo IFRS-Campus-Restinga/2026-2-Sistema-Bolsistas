@@ -21,8 +21,10 @@ export function formatarDataHora(iso) {
 }
 
 // Data pura do backend ("2026-10-21"): só reorganiza o texto, sem passar por fuso horário.
+// Data e hora ("2026-10-21T13:00:00-03:00"): mostra só o dia, no fuso local.
 export function formatarData(dataIso) {
   if (!dataIso) return ''
+  if (dataIso.includes('T')) return new Date(dataIso).toLocaleDateString('pt-BR')
   const [ano, mes, dia] = dataIso.split('-')
   return `${dia}/${mes}/${ano}`
 }

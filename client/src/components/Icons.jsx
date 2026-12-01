@@ -188,6 +188,7 @@ export const IconBell = base(
   </>
 )
 export const IconChevronDown = base(<path d="m6 9 6 6 6-6" />, 16)
+export const IconChevronUp = base(<path d="m18 15-6-6-6 6" />, 16)
 export const IconChevronRight = base(<path d="m9 18 6-6-6-6" />, 16)
 export const IconChevronLeft = base(<path d="m15 18-6-6 6-6" />, 16)
 export const IconMore = base(
@@ -360,6 +361,10 @@ export const IconGear = base(
 // 18 (e não 36 como no protótipo): no menu o ícone maior estourava o item.
 export const IconGradCap = base(<path d="M22 10v6M2 10l10-5 10 5-10 5zM6 12v5c3 3 9 3 12 0v-5" />)
 export const IconPlus = base(<path d="M12 5v14M5 12h14" />, 16)
+export const IconTrash = base(
+  <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M10 11v6M14 11v6" />,
+  16
+)
 export const IconX = base(<path d="M18 6 6 18M6 6l12 12" />, 18)
 export const IconUpload = base(
   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />

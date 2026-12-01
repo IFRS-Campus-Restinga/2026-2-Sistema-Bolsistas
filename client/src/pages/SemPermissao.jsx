@@ -5,7 +5,7 @@ export default function SemPermissao() {
   return (
     <CartaoAviso titulo="Sem permissão">
       <p className={MENSAGEM_AVISO}>Você não tem permissão para acessar esta página.</p>
-      <Button variant="accent" onClick={() => window.history.back()}>
+      <Button variant="primary" onClick={() => window.history.back()}>
         Voltar
       </Button>
     </CartaoAviso>

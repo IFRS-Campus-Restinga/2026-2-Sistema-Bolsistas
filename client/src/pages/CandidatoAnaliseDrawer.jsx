@@ -13,6 +13,7 @@ import {
   TextArea,
   useConfirm,
 } from '../components'
+import { cursoComPeriodo } from '../utils/cursoPeriodo'
 import { documentosParaViewer } from '../utils/documentos'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
 
@@ -152,7 +153,7 @@ export default function CandidatoAnaliseDrawer({ candidatoId, onFechar, onAtuali
   const docsViewer = candidato ? documentosParaViewer(documentos, candidato.aluno_nome) : []
   const recusados = docsViewer.filter((documento) => documento.decision === 'REJEITADO')
   const subtitulo = [
-    candidato?.aluno_curso,
+    cursoComPeriodo(candidato?.aluno_curso, candidato?.aluno_periodo),
     candidato?.aluno_matricula && `Matrícula ${candidato.aluno_matricula}`,
   ]
     .filter(Boolean)

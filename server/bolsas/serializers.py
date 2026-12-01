@@ -8,7 +8,15 @@ from editais.models import Edital
 from inscricoes.models import StatusInscricao
 from projetos.models import StatusProjeto
 
-from .models import PESO_TOTAL, Bolsa, EditalValorBolsa, EtapaAvaliacao, StatusBolsa
+from .models import (
+    PESO_TOTAL,
+    Bolsa,
+    EditalValorBolsa,
+    EtapaAvaliacao,
+    StatusBolsa,
+    motivo_bloqueio_revisao,
+    revisao_ativa,
+)
 
 
 def valor_da_tabela(edital, modalidade, carga_horaria):
@@ -54,6 +62,14 @@ class BolsaSerializer(serializers.ModelSerializer):
         source="edital.link_documento_oficial", read_only=True
     )
     projeto_titulo = serializers.CharField(source="projeto.titulo", read_only=True)
+    # Bolsistas da bolsa (painel do administrador).
+    bolsistas = serializers.SerializerMethodField()
+    # Revisão pedida pelo administrador (US102) e se dá para pedir outra.
+    revisao = serializers.SerializerMethodField()
+    motivo_bloqueio_revisao = serializers.SerializerMethodField()
+    coordenador_projeto_nome = serializers.CharField(
+        source="projeto.coordenador_projeto.usuario.nome", read_only=True
+    )
     minha_inscricao_status = serializers.SerializerMethodField()
     pode_editar = serializers.SerializerMethodField()
     pode_editar_etapas = serializers.SerializerMethodField()
@@ -77,6 +93,10 @@ class BolsaSerializer(serializers.ModelSerializer):
             "id",
             "projeto",
             "projeto_titulo",
+            "bolsistas",
+            "revisao",
+            "motivo_bloqueio_revisao",
+            "coordenador_projeto_nome",
             "edital",
             "edital_nome",
             "edital_ano_codigo",
@@ -122,6 +142,37 @@ class BolsaSerializer(serializers.ModelSerializer):
             "data_decisao",
             "justificativa_decisao",
             "coordenador_area",
+        ]
+
+    def get_revisao(self, bolsa):
+        revisao = revisao_ativa(bolsa)
+        if revisao is None:
+            return None
+        return {
+            "tipo": revisao.tipo,
+            "tipo_display": revisao.get_tipo_display(),
+            "mensagem": revisao.mensagem,
+            "por": revisao.solicitada_por.nome,
+            "em": revisao.solicitada_em,
+            "decisao_anterior": (
+                {
+                    "status": revisao.decisao_anterior_status,
+                    "por": revisao.decisao_anterior_por,
+                    "em": revisao.decisao_anterior_em,
+                    "justificativa": revisao.decisao_anterior_justificativa,
+                }
+                if revisao.decisao_anterior_status
+                else None
+            ),
+        }
+
+    def get_motivo_bloqueio_revisao(self, bolsa):
+        return motivo_bloqueio_revisao(bolsa, getattr(bolsa, "total_inscritos", None))
+
+    def get_bolsistas(self, bolsa):
+        return [
+            {"id": vinculo.id, "aluno_nome": vinculo.aluno.nome, "status": vinculo.status}
+            for vinculo in bolsa.vinculos.all()
         ]
 
     # Na lista vêm anotados (com_contagem_de_inscricoes); fora dela, conta direto.

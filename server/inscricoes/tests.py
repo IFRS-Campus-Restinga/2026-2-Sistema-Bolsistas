@@ -630,6 +630,114 @@ class RecursosTests(APITestCase):
             format="json",
         )
 
+    def test_minhas_inscricoes_trazem_a_bolsa_e_o_recurso(self):
+        self.enviar()
+
+        [inscricao] = self.client.get(reverse("inscricoes:lista-criacao")).data
+
+        self.assertEqual(inscricao["bolsa_modalidade"], "BICT")
+        self.assertEqual(inscricao["bolsa_carga_horaria_semanal"], 12)
+        self.assertEqual(inscricao["bolsa_valor_mensal"], "700.00")
+        self.assertEqual(inscricao["recurso"]["status"], "PENDENTE")
+
+    def test_aluno_edita_recurso_pendente_dentro_do_prazo(self):
+        self.enviar(arquivos=2)
+        recurso = Recurso.objects.get()
+        removido, preservado = recurso.anexos.order_by("pk")
+        url = reverse("inscricoes:recurso-editar", kwargs={"pk": recurso.pk})
+
+        with self.captureOnCommitCallbacks(execute=True):
+            resposta = self.client.patch(
+                url,
+                {
+                    "justificativa": "Segue a justificativa revisada.",
+                    "remover_anexos": [removido.pk],
+                    "anexos": [SimpleUploadedFile("novo.pdf", b"novo")],
+                },
+                format="multipart",
+            )
+
+        self.assertEqual(resposta.status_code, 200, resposta.data)
+        self.assertTrue(resposta.data["pode_editar"])
+        self.assertEqual(resposta.data["justificativa"], "Segue a justificativa revisada.")
+        self.assertEqual(resposta.data["id"], recurso.pk)
+        self.assertEqual(Recurso.objects.count(), 1)
+        self.assertEqual(
+            set(recurso.anexos.values_list("nome_original", flat=True)),
+            {preservado.nome_original, "novo.pdf"},
+        )
+        self.assertFalse(removido.arquivo.storage.exists(removido.arquivo.name))
+        # A edição fica marcada, na auditoria e no comprovante, e o coordenador é avisado.
+        recurso.refresh_from_db()
+        self.assertIsNotNone(recurso.editado_em)
+        self.assertIsNotNone(resposta.data["editado_em"])
+        log = LogAuditoria.objects.filter(descricao__contains="editado pelo aluno").get()
+        self.assertIn("argumentos alterados", log.descricao)
+        self.assertIn("novo.pdf", log.descricao)
+        self.assertIn(removido.nome_original, log.descricao)
+        self.assertTrue(
+            Notificacao.objects.filter(titulo="Recurso de homologação editado").exists()
+        )
+        rotulos = [linha["rotulo"] for linha in resposta.data["comprovante"]["linhas"]]
+        self.assertIn("Editado em", rotulos)
+
+    def test_aluno_nao_edita_recurso_fora_do_prazo(self):
+        self.enviar()
+        recurso = Recurso.objects.get()
+        self.edital.data_recurso_homologacao_fim = timezone.localdate() - timedelta(days=1)
+        self.edital.save(update_fields=["data_recurso_homologacao_fim"])
+
+        [dados] = self.client.get(reverse("inscricoes:recursos-lista")).data
+        self.assertFalse(dados["pode_editar"])
+        url = reverse("inscricoes:recurso-editar", kwargs={"pk": recurso.pk})
+        resposta = self.client.patch(url, {"justificativa": "Alteração tardia"}, format="json")
+        self.assertEqual(resposta.status_code, 400)
+
+    def test_aluno_nao_edita_recurso_julgado_nem_recurso_de_outro_aluno(self):
+        self.enviar()
+        recurso = Recurso.objects.get()
+        url = reverse("inscricoes:recurso-editar", kwargs={"pk": recurso.pk})
+        outro = Usuario.objects.create_user(
+            username="outro", email="outro@example.com", role=Usuario.Role.ALUNO
+        )
+        dados = {"justificativa": "Tentativa de alterar justificativa"}
+
+        self.client.force_authenticate(outro)
+        self.assertEqual(self.client.patch(url, dados, format="json").status_code, 404)
+        self.assertEqual(self.julgar(recurso).status_code, 200)
+        self.client.force_authenticate(self.aluno)
+        self.assertEqual(self.client.patch(url, dados, format="json").status_code, 400)
+
+    def test_inscricao_indeferida_traz_o_prazo_do_recurso(self):
+        [inscricao] = self.client.get(reverse("inscricoes:lista-criacao")).data
+
+        self.assertTrue(inscricao["prazo_recurso"]["aberto"])
+        self.assertEqual(inscricao["prazo_recurso"]["dias"], 1)
+
+    def test_recurso_tem_protocolo_e_comprovante(self):
+        self.enviar(arquivos=1)
+        recurso = Recurso.objects.get()
+
+        [dados] = self.client.get(reverse("inscricoes:recursos-lista")).data
+
+        enviado = timezone.localtime(recurso.criado_em)
+        self.assertEqual(dados["protocolo"], f"REC-{enviado:%Y%m%d}-{recurso.pk:03d}")
+        self.assertEqual(dados["comprovante"]["situacao"]["status"], "EM_ANALISE")
+        self.assertEqual(dados["comprovante"]["documentos"], ["documento0.pdf"])
+        pdf = self.client.get(reverse("inscricoes:recurso-comprovante", kwargs={"pk": recurso.pk}))
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+
+    def test_outro_aluno_nao_baixa_o_comprovante_do_recurso(self):
+        self.enviar()
+        recurso = Recurso.objects.get()
+        outro = Usuario.objects.create_user(
+            username="outro", email="outro@example.com", role=Usuario.Role.ALUNO
+        )
+        self.client.force_authenticate(outro)
+        url = reverse("inscricoes:recurso-comprovante", kwargs={"pk": recurso.pk})
+        self.assertEqual(self.client.get(url).status_code, 404)
+
     def test_envio_e_julgamento_de_recurso_nao_geram_log_de_auditoria(self):
         self.assertEqual(self.enviar(arquivos=2).status_code, 201)
         self.julgar(Recurso.objects.get())

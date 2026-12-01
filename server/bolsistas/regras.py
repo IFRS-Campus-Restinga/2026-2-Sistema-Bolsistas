@@ -6,7 +6,14 @@ from inscricoes.models import Recurso, StatusInscricao, StatusRecurso
 from selecao.models import PublicacaoResultado
 from vinculo_direto.models import STATUS_ATIVOS as STATUS_CONVITE_ATIVOS
 
-from .models import RelatorioFinal, SituacaoRelatorio, StatusVinculo, VinculoBolsista
+from .models import (
+    ProcessoDesligamento,
+    RelatorioFinal,
+    SituacaoRelatorio,
+    StatusSolicitacaoDesligamento,
+    StatusVinculo,
+    VinculoBolsista,
+)
 
 STATUS_NAO_FINALIZAVEIS = [
     StatusBolsa.SOLICITADA,
@@ -73,7 +80,13 @@ def motivo_bloqueio_solicitacao(vinculo):
 
 
 def motivo_bloqueio_envio(vinculo):
-    """Por que o aluno não pode enviar o relatório agora; vazio quando pode."""
+    """Por que o aluno não pode enviar o relatório agora; vazio quando pode. Depois do
+    desligamento o relatório final é uma das etapas de encerramento (#575)."""
+    if vinculo.status == StatusVinculo.DESLIGADO:
+        relatorio = relatorio_do_vinculo(vinculo)
+        if relatorio is None:
+            return _motivo_vinculo_inativo(vinculo, "desta bolsa")
+        return "" if relatorio.aceita_envio else "O relatório final já foi aprovado."
     if vinculo.status != StatusVinculo.ATIVO:
         return _motivo_vinculo_inativo(vinculo, "desta bolsa")
     if not bolsa_aceita_acompanhamento(vinculo.bolsa):
@@ -163,7 +176,26 @@ def motivos_bloqueio_finalizacao(bolsa):
         )
     ]
     motivos += [f"Relatório final de {pendente}." for pendente in pendencias_para_finalizar(bolsa)]
+    motivos += [
+        f"Desligamento de {nome} com etapas de encerramento em aberto."
+        for nome in desligamentos_em_encerramento(bolsa)
+    ]
     return motivos
+
+
+def desligamentos_em_encerramento(bolsa):
+    """Bolsistas desligados cujas etapas (#575) ainda não terminaram."""
+    from .encerramento import etapas
+
+    processos = ProcessoDesligamento.objects.filter(
+        solicitacao__vinculo__bolsa=bolsa,
+        solicitacao__status=StatusSolicitacaoDesligamento.APROVADA,
+    ).select_related("solicitacao__vinculo__aluno")
+    return [
+        processo.solicitacao.vinculo.aluno.nome
+        for processo in processos
+        if not etapas(processo)["concluido"]
+    ]
 
 
 def prazo_relatorio_encerrado(bolsa):
@@ -184,17 +216,12 @@ def _rotulo_bolsa(bolsa):
     return f'{bolsa.modalidade} {bolsa.carga_horaria_semanal}h do projeto "{bolsa.projeto.titulo}"'
 
 
-def pendencias_do_coordenador(usuario):
-    """O que o coordenador de projeto precisa resolver, em qualquer projeto dele, antes de
-    solicitar uma nova bolsa; vazio quando pode solicitar."""
-    hoje = timezone.localdate()
-    pendencias = []
-
+def bolsas_vencidas(bolsas, hoje=None):
+    """Bolsas em andamento vencidas e não finalizadas, com o texto da pendência: a vigência
+    terminou, ou o prazo dos relatórios passou com bolsista ativo."""
+    hoje = hoje or timezone.localdate()
     bolsas = (
-        Bolsa.objects.filter(
-            projeto__coordenador_projeto__usuario=usuario,
-            status__in=STATUS_BOLSA_EM_ANDAMENTO,
-        )
+        bolsas.filter(status__in=STATUS_BOLSA_EM_ANDAMENTO)
         .select_related("projeto", "edital")
         .annotate(
             tem_bolsista_ativo=Exists(
@@ -203,35 +230,97 @@ def pendencias_do_coordenador(usuario):
         )
         .order_by(fim_vigencia_efetivo(), "id")
     )
+    vencidas = []
     for bolsa in bolsas:
         fim = bolsa.fim_vigencia
         prazo = bolsa.edital.data_entrega_relatorios
         if fim is not None and fim < hoje:
-            pendencias.append(
-                f"A bolsa {_rotulo_bolsa(bolsa)} venceu em {fim:%d/%m/%Y} e não foi finalizada."
+            vencidas.append(
+                (
+                    bolsa,
+                    f"A bolsa {_rotulo_bolsa(bolsa)} venceu em {fim:%d/%m/%Y} e não foi finalizada.",
+                )
             )
         elif prazo is not None and prazo < hoje and bolsa.tem_bolsista_ativo:
             # Combinado: passou o prazo do relatório, a bolsa fica vencida até ser finalizada.
+            vencidas.append(
+                (
+                    bolsa,
+                    f"O prazo dos relatórios finais da bolsa {_rotulo_bolsa(bolsa)} terminou em "
+                    f"{prazo:%d/%m/%Y} e a bolsa não foi finalizada.",
+                )
+            )
+    return vencidas
+
+
+def pendencias_do_coordenador(usuario):
+    """O que o coordenador de projeto precisa resolver, em qualquer projeto dele, antes de
+    solicitar uma nova bolsa; vazio quando pode. A coordenação de área pode liberar cada
+    pendência com justificativa (#576)."""
+    from frequencias.regras import frequencia_pendente
+    from frequencias.services import frequencias_indexadas, meses_do_vinculo
+
+    from .encerramento import etapas
+
+    hoje = timezone.localdate()
+    do_coordenador = {"projeto__coordenador_projeto__usuario": usuario}
+    pendencias = [
+        texto for _, texto in bolsas_vencidas(Bolsa.objects.filter(**do_coordenador), hoje)
+    ]
+
+    vinculos = list(
+        VinculoBolsista.objects.filter(
+            bolsa__projeto__coordenador_projeto__usuario=usuario,
+            status__in=[StatusVinculo.ATIVO, StatusVinculo.DESLIGADO],
+        )
+        .exclude(bolsa__status=StatusBolsa.ENCERRADA)
+        .select_related("aluno", "bolsa__projeto", "bolsa__edital")
+        .order_by("aluno__nome", "id")
+    )
+    liberados = set(
+        VinculoBolsista.objects.filter(
+            pk__in=[vinculo.pk for vinculo in vinculos], liberacoes__tipo="RELATORIO"
+        ).values_list("pk", flat=True)
+    )
+    relatorios = {
+        relatorio.vinculo_id: relatorio
+        for relatorio in RelatorioFinal.objects.filter(vinculo__in=vinculos)
+    }
+    for vinculo in vinculos:
+        relatorio = relatorios.get(vinculo.pk)
+        if relatorio is None or vinculo.pk in liberados:
+            continue
+        projeto = f'(projeto "{vinculo.bolsa.projeto.titulo}")'
+        if relatorio.situacao == SituacaoRelatorio.AGUARDANDO_AVALIACAO:
             pendencias.append(
-                f"O prazo dos relatórios finais da bolsa {_rotulo_bolsa(bolsa)} terminou em "
-                f"{prazo:%d/%m/%Y} e a bolsa não foi finalizada."
+                f"O relatório final de {vinculo.aluno.nome} {projeto} aguarda seu parecer."
+            )
+        elif vinculo.status == StatusVinculo.DESLIGADO and relatorio.aceita_envio:
+            pendencias.append(
+                f"O relatório final de {vinculo.aluno.nome} (desligado) {projeto} não foi enviado."
             )
 
-    sem_parecer = (
-        RelatorioFinal.objects.filter(
-            situacao=SituacaoRelatorio.AGUARDANDO_AVALIACAO,
-            vinculo__status=StatusVinculo.ATIVO,
-            vinculo__bolsa__projeto__coordenador_projeto__usuario=usuario,
-        )
-        .select_related("vinculo__aluno", "vinculo__bolsa__projeto")
-        .order_by("enviado_em", "id")
-    )
-    for relatorio in sem_parecer:
-        vinculo = relatorio.vinculo
-        pendencias.append(
-            f"O relatório final de {vinculo.aluno.nome} "
-            f'(projeto "{vinculo.bolsa.projeto.titulo}") aguarda seu parecer.'
-        )
+    processos = ProcessoDesligamento.objects.filter(
+        solicitacao__vinculo__in=vinculos,
+        solicitacao__status=StatusSolicitacaoDesligamento.APROVADA,
+    ).select_related("solicitacao__vinculo__aluno")
+    for processo in processos:
+        if etapas(processo)["termo"] in ("ALUNO", "COORDENADOR"):
+            pendencias.append(
+                f"O termo de desligamento de {processo.solicitacao.vinculo.aluno.nome} "
+                "não foi finalizado."
+            )
 
-    # TODO: termo de compromisso pendente entra quando a US53 (termo assinado) existir.
+    frequencias = frequencias_indexadas(vinculos)
+    for vinculo in vinculos:
+        meses = [
+            mes
+            for mes in meses_do_vinculo(vinculo, hoje)
+            if frequencia_pendente(vinculo, mes, frequencias.get((vinculo.id, mes)), hoje)
+        ]
+        if meses:
+            rotulo = ", ".join(f"{mes:%m/%Y}" for mes in meses)
+            pendencias.append(
+                f"A frequência de {vinculo.aluno.nome} não foi lançada depois do prazo ({rotulo})."
+            )
     return pendencias

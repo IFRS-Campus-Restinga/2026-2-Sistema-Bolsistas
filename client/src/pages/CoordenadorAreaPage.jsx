@@ -4,14 +4,14 @@ import {
   IconHome,
   IconAlertTriangle,
   IconArrowLeftRight,
-  IconCalendar,
   IconCalendarCheck,
   IconEdital,
   IconFlag,
   IconInbox,
+  IconUsers,
 } from '../components'
+import BolsistasAreaPage from './BolsistasAreaPage'
 import EditaisPage from './EditaisPage'
-import CronogramaEditaisPage from './CronogramaEditaisPage'
 import InicioAreaPage from './InicioAreaPage'
 import SolicitacoesBolsaPage from './SolicitacoesBolsaPage'
 import FinalizacaoBolsasPage from './FinalizacaoBolsasPage'
@@ -25,13 +25,13 @@ const secoes = [
     title: 'Gestão',
     items: [
       { id: 'editais', label: 'Editais', icon: <IconEdital /> },
-      { id: 'cronograma', label: 'Cronograma', icon: <IconCalendar /> },
       { id: 'solicitacoes', label: 'Solicitações de bolsa', icon: <IconInbox /> },
     ],
   },
   {
     title: 'Acompanhamento',
     items: [
+      { id: 'bolsistas', label: 'Bolsistas', icon: <IconUsers /> },
       { id: 'frequencias', label: 'Frequências', icon: <IconCalendarCheck /> },
       { id: 'pendencias', label: 'Pendências', icon: <IconAlertTriangle /> },
       { id: 'movimentacoes', label: 'Movimentações', icon: <IconArrowLeftRight /> },
@@ -62,12 +62,12 @@ export default function CoordenadorAreaPage({ me, initials, onVoltarHub }) {
       initials={initials}
     >
       {active === 'editais' && <EditaisPage />}
-      {active === 'cronograma' && <CronogramaEditaisPage podeVerHistorico />}
 
       {active === 'dashboard' && <InicioAreaPage areaLabel={areaLabel} onNav={setActive} />}
 
       {active === 'solicitacoes' && <SolicitacoesBolsaPage />}
       {active === 'finalizacao' && <FinalizacaoBolsasPage />}
+      {active === 'bolsistas' && <BolsistasAreaPage />}
       {active === 'movimentacoes' && <MovimentacoesBolsistasPage />}
       {active === 'frequencias' && <SituacaoFrequenciasPage />}
       {active === 'pendencias' && <PendenciasAreaPage />}

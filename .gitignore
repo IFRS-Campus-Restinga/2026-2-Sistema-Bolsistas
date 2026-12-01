@@ -64,6 +64,9 @@ db.sqlite3-shm
 db.sqlite3-wal
 db.sqlite3.bak*
 media/
+# Banco e arquivos de apresentação (manage.py popular_apresentacao)
+db.apresentacao.sqlite3*
+media_apresentacao/
 staticfiles/
 static/collected/
 

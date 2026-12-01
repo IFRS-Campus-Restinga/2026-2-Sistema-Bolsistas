@@ -15,17 +15,23 @@ class AcaoAuditoria(models.TextChoices):
     DESATIVACAO = "DESATIVACAO", "Desativação"
     VINCULO = "VINCULO", "Vínculo"
     DESISTENCIA = "DESISTENCIA", "Desistência"
+    # Ação corretiva do administrador sobre dados de outro perfil, sempre justificada.
+    INTERVENCAO = "INTERVENCAO", "Intervenção"
+    # A coordenação de área resolve uma pendência com justificativa (#576).
+    LIBERACAO = "LIBERACAO", "Liberação"
 
 
 class EntidadeAuditoria(models.TextChoices):
     EDITAL = "EDITAL", "Edital"
     BOLSA = "BOLSA", "Bolsa"
+    INSCRICAO = "INSCRICAO", "Inscrição"
     SELECAO = "SELECAO", "Seleção"
     USUARIO = "USUARIO", "Usuário"
     COORDENADOR_AREA = "COORDENADOR_AREA", "Coordenador de Área"
     DADOS_BANCARIOS = "DADOS_BANCARIOS", "Dados Bancários"
     RELATORIO_FINAL = "RELATORIO_FINAL", "Relatório Final"
     FREQUENCIA = "FREQUENCIA", "Frequência"
+    DESLIGAMENTO = "DESLIGAMENTO", "Desligamento"
 
 
 class LogAuditoria(models.Model):

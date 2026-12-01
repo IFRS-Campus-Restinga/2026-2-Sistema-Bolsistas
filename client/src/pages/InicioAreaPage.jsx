@@ -7,6 +7,8 @@ import {
   Button,
   Card,
   Carregando,
+  ExportarClassificacaoButton,
+  FiltroSelect,
   IconBolsa,
   IconCalendarCheck,
   IconEdital,
@@ -15,8 +17,10 @@ import {
   Prazo,
   SectionTitle,
   StatCard,
+  Termo,
 } from '../components'
 import { formatarData } from '../utils/dataHora'
+import { TODOS } from '../utils/filtros'
 
 const ROTULO_DA_SITUACAO = {
   SOLICITADA: 'Solicitadas',
@@ -30,27 +34,58 @@ export default function InicioAreaPage({ areaLabel, onNav }) {
   const [painel, setPainel] = useState(null)
   const [erro, setErro] = useState('')
   const [tentativa, setTentativa] = useState(0)
+  const [ano, setAno] = useState(TODOS)
+  const [carregando, setCarregando] = useState(true)
 
   useEffect(() => {
     let ativo = true
     async function carregar() {
       try {
-        const res = await monitoramentoFetch('/painel/area/')
+        const consulta = ano === TODOS ? '' : `?ano=${ano}`
+        const res = await monitoramentoFetch(`/painel/area/${consulta}`)
         if (!res.ok) throw new Error('Não foi possível carregar o painel da área.')
         const dados = await res.json()
         if (ativo) setPainel(dados)
       } catch (e) {
         if (ativo) setErro(e.message)
+      } finally {
+        if (ativo) setCarregando(false)
       }
     }
     carregar()
     return () => {
       ativo = false
     }
-  }, [tentativa])
+  }, [ano, tentativa])
 
   const cabecalho = (
-    <PageHeader title="Visão geral da área" description={`${areaLabel} e bolsas indissociáveis.`} />
+    <PageHeader
+      title="Visão geral da área"
+      action={
+        <div className="flex flex-wrap items-center gap-3">
+          {painel?.anos?.length > 0 && (
+            <FiltroSelect
+              label="Ano"
+              value={ano}
+              onChange={(valor) => {
+                if (valor === ano) return
+                setErro('')
+                setCarregando(true)
+                setAno(valor)
+              }}
+              opcoes={painel.anos.map((valor) => ({ valor, rotulo: valor }))}
+              rotuloTodos="Todos os anos"
+            />
+          )}
+          <ExportarClassificacaoButton />
+        </div>
+      }
+      description={
+        <>
+          {areaLabel} e bolsas <Termo id="indissociavel">indissociáveis</Termo>.
+        </>
+      }
+    />
   )
 
   if (erro) {
@@ -61,6 +96,7 @@ export default function InicioAreaPage({ areaLabel, onNav }) {
         <Button
           onClick={() => {
             setErro('')
+            setCarregando(true)
             setTentativa((n) => n + 1)
           }}
         >
@@ -69,7 +105,7 @@ export default function InicioAreaPage({ areaLabel, onNav }) {
       </>
     )
   }
-  if (!painel) {
+  if (carregando || !painel) {
     return (
       <>
         {cabecalho}
@@ -107,7 +143,8 @@ export default function InicioAreaPage({ areaLabel, onNav }) {
           onClick={() => onNav('frequencias')}
         />
         <StatCard
-          label="Pagamentos a autorizar"
+          label="Lançamentos a autorizar"
+          detail="fora do prazo"
           value={painel.pagamentos_a_autorizar}
           icon={<IconCalendarCheck />}
           color="orange"

@@ -215,6 +215,14 @@ class FluxoAlunoTests(VinculoDiretoTestBase):
     def url(self, acao):
         return reverse(f"vinculo_direto:{acao}", kwargs={"pk": self.convite.pk})
 
+    def test_meus_convites_trazem_o_resumo_da_bolsa(self):
+        [convite] = self.client.get(reverse("vinculo_direto:meus-convites")).data
+
+        resumo = convite["bolsa_resumo"]
+        self.assertEqual(resumo["modalidade"], self.bolsa.modalidade)
+        self.assertEqual(resumo["projeto_titulo"], self.bolsa.projeto.titulo)
+        self.assertEqual(resumo["coordenador_nome"], self.coordenador.nome)
+
     def test_aceitar_convite(self):
         response = self.client.post(self.url("convite-aceitar"))
         self.assertEqual(response.status_code, 200)

@@ -9,3 +9,5 @@ FS_auth_middleware @ git+https://github.com/Cassio-de-Paula/FS_auth_middleware.g
 reportlab==4.4.4
 requests==2.32.3
 python-docx==1.2.0
+google-api-python-client==2.202.0
+google-auth==2.63.1

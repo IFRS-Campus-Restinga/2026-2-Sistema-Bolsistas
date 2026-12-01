@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   Carregando,
+  FiltroSelect,
   IconBolsa,
   IconEdital,
   IconGear,
@@ -18,6 +19,7 @@ import {
   Timeline,
 } from '../components'
 import { formatarDataHora } from '../utils/dataHora'
+import { TODOS } from '../utils/filtros'
 import { abrirSinoNotificacoes } from '../utils/sinoNotificacoes'
 
 // Ações de auditoria que aparecem em vermelho na atividade recente, como no protótipo.
@@ -31,12 +33,15 @@ export default function PainelAdministrativo({ onNavigate }) {
   const [dados, setDados] = useState(null)
   const [erro, setErro] = useState('')
   const [tentativa, setTentativa] = useState(0)
+  const [ano, setAno] = useState(TODOS)
+  const [carregando, setCarregando] = useState(true)
 
   useEffect(() => {
     let ativo = true
     async function carregar() {
       try {
-        const response = await monitoramentoFetch('/painel/')
+        const consulta = ano === TODOS ? '' : `?ano=${ano}`
+        const response = await monitoramentoFetch(`/painel/${consulta}`)
         const resultado = await response.json().catch(() => null)
         if (!response.ok || !resultado?.visao_geral) {
           throw new Error(resultado?.detail || 'Não foi possível carregar o painel.')
@@ -44,18 +49,36 @@ export default function PainelAdministrativo({ onNavigate }) {
         if (ativo) setDados(resultado)
       } catch (error) {
         if (ativo) setErro(error.message)
+      } finally {
+        if (ativo) setCarregando(false)
       }
     }
     carregar()
     return () => {
       ativo = false
     }
-  }, [tentativa])
+  }, [ano, tentativa])
 
   const cabecalho = (
     <PageHeader
       title="Visão geral"
       description="Situação do sistema em tempo real, com atalhos para o que precisa de intervenção."
+      action={
+        dados?.anos?.length > 0 && (
+          <FiltroSelect
+            label="Ano"
+            value={ano}
+            onChange={(valor) => {
+              if (valor === ano) return
+              setErro('')
+              setCarregando(true)
+              setAno(valor)
+            }}
+            opcoes={dados.anos.map((valor) => ({ valor, rotulo: valor }))}
+            rotuloTodos="Todos os anos"
+          />
+        )
+      }
     />
   )
 
@@ -67,6 +90,7 @@ export default function PainelAdministrativo({ onNavigate }) {
         <Button
           onClick={() => {
             setErro('')
+            setCarregando(true)
             setTentativa((n) => n + 1)
           }}
         >
@@ -75,7 +99,7 @@ export default function PainelAdministrativo({ onNavigate }) {
       </>
     )
   }
-  if (!dados) {
+  if (carregando || !dados) {
     return (
       <>
         {cabecalho}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { IconChevronDown, IconChevronRight, IconLogOut, IconUser } from './Icons'
+import { TrocaPerfilDev } from './TrocaPerfilDev'
 
 /**
  * Círculo com as iniciais do usuário.
@@ -16,7 +17,8 @@ export function Avatar({ initials, size = 28 }) {
 }
 
 /**
- * Menu do avatar: nome, papel, atalhos pessoais (ex.: Dados bancários) e Voltar ao HUB.
+ * Menu do avatar: nome, papel, atalhos pessoais (ex.: Dados bancários), a troca de perfil do
+ * modo dev e Voltar ao HUB.
  * Cada item: { id, label, icon?, hint?, onClick }.
  */
 function MenuDaConta({ name, role, initials, items, onLogout }) {
@@ -62,7 +64,7 @@ function MenuDaConta({ name, role, initials, items, onLogout }) {
       {aberto && (
         <div
           role="menu"
-          className="absolute top-11 right-0 z-40 w-64 animate-aparecer overflow-hidden rounded-card border border-gray-200 bg-white py-1 shadow-pop"
+          className="absolute top-11 right-0 z-40 w-72 animate-aparecer overflow-hidden rounded-card border border-gray-200 bg-white py-1 shadow-pop"
         >
           <div className="border-b border-gray-100 px-3 py-2.5">
             <div className="text-sm font-medium text-gray-900">{name}</div>
@@ -84,6 +86,7 @@ function MenuDaConta({ name, role, initials, items, onLogout }) {
               {item.hint}
             </button>
           ))}
+          <TrocaPerfilDev />
           {onLogout && (
             <button
               type="button"
@@ -110,6 +113,7 @@ function MenuDaConta({ name, role, initials, items, onLogout }) {
  *   campus       — nome do campus ("Campus Restinga")
  *   section      — título da seção da sidebar da tab atual (opcional)
  *   page         — nome da tab atual
+ *   detail       — nível extra (ex.: o projeto aberto), opcional
  *   name, role, initials — dados do usuário logado
  *   accountItems — atalhos do menu do avatar [{ id, label, icon?, hint?, onClick }]
  *   onLogout     — "Voltar ao HUB" no menu do avatar
@@ -119,6 +123,7 @@ export function TopHeader({
   campus,
   section,
   page,
+  detail,
   name,
   role,
   initials,
@@ -139,7 +144,15 @@ export function TopHeader({
         {page && (
           <>
             <IconChevronRight size={14} className="text-gray-300" />
-            <span className="truncate font-medium text-gray-900">{page}</span>
+            <span className={`truncate ${detail ? 'text-gray-400' : 'font-medium text-gray-900'}`}>
+              {page}
+            </span>
+          </>
+        )}
+        {detail && (
+          <>
+            <IconChevronRight size={14} className="text-gray-300" />
+            <span className="truncate font-medium text-gray-900">{detail}</span>
           </>
         )}
       </div>

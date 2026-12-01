@@ -158,7 +158,18 @@ class OrigemDesligamento(models.TextChoices):
 class StatusSolicitacaoDesligamento(models.TextChoices):
     PENDENTE = "PENDENTE", "Pendente"
     APROVADA = "APROVADA", "Aprovada"
+    # Só pedidos antigos: o coordenador não recusa mais o pedido do bolsista.
     REJEITADA = "REJEITADA", "Rejeitada"
+    CANCELADA = "CANCELADA", "Cancelada"
+
+
+class MotivoDesligamento(models.TextChoices):
+    CONCLUSAO_CURSO = "CONCLUSAO_CURSO", "Conclusão, trancamento ou troca de curso"
+    OUTRA_BOLSA = "OUTRA_BOLSA", "Outra bolsa ou estágio"
+    TRABALHO = "TRABALHO", "Trabalho"
+    SAUDE = "SAUDE", "Saúde"
+    PESSOAL = "PESSOAL", "Motivos pessoais ou familiares"
+    OUTRO = "OUTRO", "Outro"
 
 
 class SolicitacaoDesligamento(models.Model):
@@ -173,7 +184,14 @@ class SolicitacaoDesligamento(models.Model):
         related_name="desligamentos_solicitados",
     )
     origem = models.CharField(max_length=25, choices=OrigemDesligamento.choices)
+    # Categoria do motivo: obrigatória no pedido do bolsista; vazia nos antigos.
+    categoria = models.CharField(
+        max_length=20, choices=MotivoDesligamento.choices, blank=True, default=""
+    )
     motivo = models.TextField()
+    # O bolsista aceita a declaração de ciência ao enviar o pedido.
+    declaracao_aceita_em = models.DateTimeField(null=True, blank=True)
+    cancelada_em = models.DateTimeField(null=True, blank=True)
     status = models.CharField(
         max_length=10,
         choices=StatusSolicitacaoDesligamento.choices,
@@ -230,6 +248,110 @@ class CancelamentoVaga(models.Model):
 
     def __str__(self):
         return f"Vaga cancelada a partir do vínculo {self.vinculo_id}"
+
+
+class DestinoVaga(models.TextChoices):
+    PENDENTE = "PENDENTE", "A definir"
+    MANTER = "MANTER", "Manter a vaga"
+    CANCELAR = "CANCELAR", "Não seguir com a bolsa"
+
+
+class StatusCancelamento(models.TextChoices):
+    PENDENTE = "PENDENTE", "Aguardando a coordenação de área"
+    APROVADO = "APROVADO", "Aprovado"
+    RECUSADO = "RECUSADO", "Recusado"
+
+
+EXTENSOES_TERMO_DESLIGAMENTO_ALUNO = ["pdf", "doc", "docx", "odt"]
+EXTENSOES_TERMO_DESLIGAMENTO_FINAL = ["pdf"]
+
+
+def caminho_termo_desligamento(instance, filename):
+    return f"termos_desligamento/{instance.solicitacao_id}/{filename}"
+
+
+class ProcessoDesligamento(models.Model):
+    """Etapas de encerramento abertas quando o desligamento é efetivado (#575): o termo de
+    desligamento (o bolsista assina e envia, o coordenador revisa e envia o final, como no
+    termo de compromisso), o relatório final (solicitado junto) e o destino da vaga."""
+
+    solicitacao = models.OneToOneField(
+        SolicitacaoDesligamento, on_delete=models.CASCADE, related_name="processo"
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+    termo_aluno = models.FileField(upload_to=caminho_termo_desligamento, blank=True)
+    nome_original_termo_aluno = models.CharField(max_length=255, blank=True, default="")
+    termo_enviado_em = models.DateTimeField(null=True, blank=True)
+    termo_motivo_recusa = models.TextField(blank=True, default="")
+    termo_final = models.FileField(upload_to=caminho_termo_desligamento, blank=True)
+    nome_original_termo_final = models.CharField(max_length=255, blank=True, default="")
+    termo_finalizado_em = models.DateTimeField(null=True, blank=True)
+    termo_finalizado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="termos_desligamento_finalizados",
+    )
+    destino = models.CharField(
+        max_length=10, choices=DestinoVaga.choices, default=DestinoVaga.PENDENTE
+    )
+    destino_definido_em = models.DateTimeField(null=True, blank=True)
+    destino_definido_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="destinos_de_vaga_definidos",
+    )
+
+    class Meta:
+        verbose_name = "processo de desligamento"
+        verbose_name_plural = "processos de desligamento"
+
+    def __str__(self):
+        return f"Encerramento do desligamento {self.solicitacao_id}"
+
+
+@receiver(pre_delete, sender=ProcessoDesligamento)
+def _remover_termos_desligamento(sender, instance, **kwargs):
+    instance.termo_aluno.delete(save=False)
+    instance.termo_final.delete(save=False)
+
+
+class DocumentoCancelamento(models.Model):
+    """Pedido do coordenador para não seguir com a bolsa depois de um desligamento. A área
+    aprova (a vaga deixa de existir, ou a bolsa é cancelada se era a última) ou recusa (a
+    vaga é reaberta)."""
+
+    processo = models.OneToOneField(
+        ProcessoDesligamento, on_delete=models.CASCADE, related_name="cancelamento"
+    )
+    justificativa = models.TextField()
+    solicitado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="cancelamentos_pedidos"
+    )
+    solicitado_em = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(
+        max_length=10, choices=StatusCancelamento.choices, default=StatusCancelamento.PENDENTE
+    )
+    parecer = models.TextField(blank=True, default="")
+    decidido_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="cancelamentos_avaliados",
+    )
+    decidido_em = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-solicitado_em", "-id"]
+        verbose_name = "documento de cancelamento"
+        verbose_name_plural = "documentos de cancelamento"
+
+    def __str__(self):
+        return f"Cancelamento {self.pk} ({self.get_status_display()})"
 
 
 class SituacaoRelatorio(models.TextChoices):

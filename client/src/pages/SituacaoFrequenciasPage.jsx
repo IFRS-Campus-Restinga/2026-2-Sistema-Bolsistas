@@ -1,250 +1,353 @@
 import { useEffect, useState } from 'react'
 import { frequenciasFetch } from '../api'
 import {
-  AcoesCell,
   Alert,
-  Badge,
+  Button,
+  Card,
   DataTable,
   FormField,
-  IconAlertTriangle,
-  IconCheck,
-  IconX,
-  Modal,
+  IconDownload,
   PageHeader,
   Select,
-  StatCard,
+  StatusPill,
+  Tabs,
+  useConfirm,
+  useToast,
 } from '../components'
-import { formatarMes } from '../utils/mesReferencia'
+import { formatarData } from '../utils/dataHora'
+import { formatarMoeda } from '../utils/formatarMoeda'
+import { formatarMesCurto } from '../utils/mesReferencia'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
+import FormularioFrequenciaEditor from './FormularioFrequenciaEditor'
+import { ComprovantesDoMesModal } from './FrequenciaMensal'
 
-const ANO_ATUAL = new Date().getFullYear()
-const ANOS = [ANO_ATUAL, ANO_ATUAL - 1, ANO_ATUAL - 2]
+const MESES_NO_SELETOR = 6
 
-// Só os meses em que o aluno era bolsista; os demais vêm como null do backend.
-function mesesDoBolsista(linha, meses) {
-  return linha.meses
-    .map((celula, indice) => celula && { ...celula, mes: meses[indice] })
-    .filter(Boolean)
+const SITUACOES = [
+  ['AGUARDANDO_AREA', 'Aguardando sua autorização', 'warning'],
+  ['ATRASADA', 'Lançamento atrasado', 'danger'],
+  ['SOLICITADA', 'Lançamento solicitado', 'info'],
+  ['NO_PRAZO', 'Aguardando lançamento', 'neutral'],
+  ['REGISTRADA', 'Cumprida', 'success'],
+  ['NAO_REGISTRADA', 'Não cumprida', 'danger'],
+]
+const TOM = Object.fromEntries(SITUACOES.map(([id, , tom]) => [id, tom]))
+
+function mesAnterior(mes, quantos) {
+  const [ano, numero] = mes.split('-').map(Number)
+  const total = ano * 12 + (numero - 1) - quantos
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`
 }
 
-function contar(celulas, status) {
-  return celulas.filter((celula) => celula.status === status).length
-}
-
-function Contagem({ valor, tom }) {
-  if (!valor) return <span className="text-gray-300">0</span>
-  return <span className={`font-semibold ${tom}`}>{valor}</span>
-}
-
-function FrequenciasDoBolsistaModal({ linha, celulas, ano, onFechar }) {
-  const linhas = [...celulas].reverse().map((celula) => [
-    formatarMes(celula.mes),
-    <Badge key="status" status={celula.status} />,
-    celula.pendente ? (
-      <span key="obs" className="text-sm font-medium text-red-600">
-        Prazo vencido sem lançamento
-      </span>
-    ) : celula.fora_do_prazo ? (
-      <span key="obs" className="text-sm text-amber-600">
-        Lançada fora do prazo
-      </span>
-    ) : (
-      <span key="obs" className="text-gray-300">
-        —
-      </span>
-    ),
-  ])
-
-  return (
-    <Modal title={`Frequências de ${linha.aluno_nome} em ${ano}`} onClose={onFechar} width={560}>
-      <p className="mb-4 text-sm text-gray-500">
-        {linha.projeto_titulo} · {linha.edital_ano_codigo} · {linha.coordenador_projeto_nome}
-      </p>
-      <DataTable columns={['Mês', 'Frequência', 'Prazo']} rows={linhas} porPagina={null} />
-    </Modal>
-  )
-}
-
-function opcoesUnicas(linhas, campo) {
-  return [...new Set(linhas.map((linha) => linha[campo]))].sort()
-}
-
+/**
+ * Frequências da coordenação de área, como no protótipo: por edital e mês, a situação de cada
+ * bolsista. A área não decide o pagamento (é do coordenador do projeto no lançamento): ela
+ * acompanha, cobra lançamentos atrasados, autoriza os fora do prazo, reabre um mês e exporta.
+ */
 export default function SituacaoFrequenciasPage() {
-  const [ano, setAno] = useState(ANO_ATUAL)
-  const [situacao, setSituacao] = useState(null)
-  const [coordenador, setCoordenador] = useState('')
-  const [projeto, setProjeto] = useState('')
-  const [detalhando, setDetalhando] = useState(null)
-  const [carregando, setCarregando] = useState(true)
+  const confirmar = useConfirm()
+  const toast = useToast()
+  const [dados, setDados] = useState(null)
+  const [filtros, setFiltros] = useState({ edital: '', mes: '' })
+  const [situacao, setSituacao] = useState('TODOS')
   const [erro, setErro] = useState('')
+  const [versao, setVersao] = useState(0)
+  const [comprovante, setComprovante] = useState(null)
+  const [exportando, setExportando] = useState(false)
+  const [aba, setAba] = useState('lancamentos')
 
   useEffect(() => {
     let ativo = true
-
-    async function carregar() {
-      setCarregando(true)
-      try {
-        const response = await frequenciasFetch(`/area/situacao/?ano=${ano}`)
-        const dados = await response.json().catch(() => null)
-        if (!response.ok || !Array.isArray(dados?.bolsistas)) {
-          throw new Error(mensagemDeErro(dados, 'Não foi possível carregar as frequências.'))
-        }
+    const consulta = new URLSearchParams(
+      Object.entries(filtros).filter(([, valor]) => valor)
+    ).toString()
+    frequenciasFetch(`/area/${consulta ? `?${consulta}` : ''}`)
+      .then(async (res) => {
+        const corpo = await res.json().catch(() => null)
+        if (!res.ok) throw new Error(mensagemDeErro(corpo, 'Não foi possível carregar.'))
         if (ativo) {
-          setSituacao(dados)
+          setDados(corpo)
           setErro('')
         }
-      } catch (error) {
-        if (ativo) setErro(error.message)
-      } finally {
-        if (ativo) setCarregando(false)
-      }
-    }
-
-    carregar()
+      })
+      .catch((e) => ativo && setErro(e.message))
     return () => {
       ativo = false
     }
-  }, [ano])
+  }, [filtros, versao])
 
-  const meses = situacao?.meses ?? []
-  const bolsistas = situacao?.bolsistas ?? []
-  const totais = situacao?.totais ?? {}
+  const recarregar = () => setVersao((n) => n + 1)
+  const linhas = dados?.bolsistas ?? []
+  const visiveis = linhas.filter((linha) => situacao === 'TODOS' || linha.situacao === situacao)
+  const edital = dados?.editais.find((item) => item.id === dados.edital)
+  const meses = dados
+    ? Array.from({ length: MESES_NO_SELETOR }, (_, i) => mesAnterior(dados.mes_atual, i + 1))
+    : []
 
-  const doCoordenador = coordenador
-    ? bolsistas.filter((linha) => linha.coordenador_projeto_nome === coordenador)
-    : bolsistas
-  const coordenadores = opcoesUnicas(bolsistas, 'coordenador_projeto_nome')
-  // A lista de projetos acompanha o coordenador escolhido.
-  const projetos = opcoesUnicas(doCoordenador, 'projeto_titulo')
-  const visiveis = projeto
-    ? doCoordenador.filter((linha) => linha.projeto_titulo === projeto)
-    : doCoordenador
-
-  function trocarCoordenador(valor) {
-    setCoordenador(valor)
-    setProjeto('')
+  function filtrar(campo, valor) {
+    setFiltros((atuais) => ({
+      edital: atuais.edital || String(dados?.edital ?? ''),
+      mes: atuais.mes || dados?.mes,
+      [campo]: valor,
+    }))
+    setSituacao('TODOS')
   }
 
-  const linhas = visiveis.map((linha) => {
-    const celulas = mesesDoBolsista(linha, meses)
-    const atrasadas = celulas.filter((celula) => celula.pendente).length
+  async function postar(caminho, corpo) {
+    const res = await frequenciasFetch(caminho, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo ?? {}),
+    })
+    if (!res.ok) {
+      const resposta = await res.json().catch(() => null)
+      throw new Error(mensagemDeErro(resposta, 'Não foi possível concluir.'))
+    }
+  }
+
+  async function solicitar(linha) {
+    try {
+      await postar('/solicitacoes/', {
+        vinculo: linha.vinculo_id,
+        mes_referencia: linha.mes_referencia,
+      })
+      toast({ message: 'Lançamento solicitado ao coordenador do projeto.', tone: 'success' })
+      recarregar()
+    } catch (e) {
+      toast({ message: e.message, tone: 'error' })
+    }
+  }
+
+  function autorizar(linha) {
+    confirmar({
+      title: 'Autorizar lançamento fora do prazo',
+      message: `O lançamento de ${linha.aluno_nome} passa a valer e o pagamento fica ${linha.frequencia.registrada ? 'autorizado' : 'não autorizado'}, conforme a avaliação do coordenador do projeto.`,
+      confirmLabel: 'Autorizar lançamento',
+      tone: 'accent',
+      onConfirm: async () => {
+        await postar(`/${linha.frequencia.id}/autorizar-lancamento/`)
+        toast({ message: 'Lançamento autorizado.', tone: 'success' })
+        recarregar()
+      },
+    })
+  }
+
+  function reabrir(linha) {
+    confirmar({
+      title: 'Reabrir o mês',
+      message: `O comprovante ${linha.frequencia.protocolo} será anulado (fica no histórico) e o coordenador do projeto poderá lançar de novo, sem precisar de nova autorização.`,
+      confirmLabel: 'Reabrir mês',
+      tone: 'danger',
+      requireReason: true,
+      onConfirm: async (motivo) => {
+        await postar(`/${linha.frequencia.id}/reabrir/`, { motivo })
+        toast({ message: 'Mês reaberto.', tone: 'success' })
+        recarregar()
+      },
+    })
+  }
+
+  async function exportar() {
+    setExportando(true)
+    try {
+      const consulta = new URLSearchParams({
+        edital: dados.edital,
+        mes: dados.mes,
+        ...(situacao !== 'TODOS' && { situacao }),
+      })
+      const res = await frequenciasFetch(`/area/exportar/?${consulta}`)
+      if (!res.ok) throw new Error('Não foi possível exportar.')
+      const url = URL.createObjectURL(await res.blob())
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `frequencias-${edital?.ano_codigo ?? 'edital'}-${dados.mes}.xlsx`
+      link.click()
+      // Libera o blob só depois que o navegador começou o download (Firefox e Safari).
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (e) {
+      toast({ message: e.message, tone: 'error' })
+    } finally {
+      setExportando(false)
+    }
+  }
+
+  const rows = visiveis.map((linha) => {
+    const { frequencia } = linha
+    const acoes = []
+    if (linha.situacao === 'ATRASADA') {
+      acoes.push(
+        <Button key="solicitar" size="sm" variant="primary" onClick={() => solicitar(linha)}>
+          Solicitar lançamento
+        </Button>
+      )
+    }
+    if (linha.situacao === 'AGUARDANDO_AREA') {
+      acoes.push(
+        <Button key="autorizar" size="sm" variant="primary" onClick={() => autorizar(linha)}>
+          Autorizar lançamento
+        </Button>
+      )
+    }
+    if (frequencia) {
+      acoes.push(
+        <Button key="comprovante" size="sm" onClick={() => setComprovante(linha)}>
+          Comprovante
+        </Button>,
+        <Button key="reabrir" size="sm" variant="ghost" onClick={() => reabrir(linha)}>
+          Reabrir
+        </Button>
+      )
+    }
     return [
-      <div key="aluno" className="text-left">
-        <p className="font-medium whitespace-nowrap text-gray-900">{linha.aluno_nome}</p>
-        {linha.status_vinculo === 'DESLIGADO' && <Badge status="DESLIGADO" />}
-      </div>,
-      <div key="projeto" className="text-left">
-        <p>{linha.projeto_titulo}</p>
-        <p className="text-xs text-gray-400">
-          {linha.edital_ano_codigo} · {linha.coordenador_projeto_nome}
-        </p>
-      </div>,
-      <Contagem key="registradas" valor={contar(celulas, 'REGISTRADA')} tom="text-green-700" />,
-      <Contagem
-        key="nao-registradas"
-        valor={contar(celulas, 'NAO_REGISTRADA')}
-        tom="text-red-700"
-      />,
-      <div key="nao-informadas" className="flex flex-col items-start gap-0.5">
-        <Contagem valor={contar(celulas, 'NAO_INFORMADO')} tom="text-gray-700" />
-        {atrasadas > 0 && (
-          <span className="text-xs font-semibold text-red-600">
-            {atrasadas === 1 ? '1 em atraso' : `${atrasadas} em atraso`}
+      <span key="bolsista">
+        <span className="block font-medium text-gray-900">{linha.aluno_nome}</span>
+        <span className="text-xs text-gray-500">{linha.aluno_matricula}</span>
+      </span>,
+      <span key="bolsa">
+        <span className="block text-gray-700">{linha.projeto_titulo}</span>
+        <span className="text-xs text-gray-500">
+          {linha.bolsa.modalidade} · {linha.bolsa.carga_horaria_semanal}h ·{' '}
+          {formatarMoeda(linha.bolsa.valor_mensal)}
+        </span>
+      </span>,
+      <StatusPill key="situacao" label={linha.situacao_display} tone={TOM[linha.situacao]} />,
+      frequencia ? (
+        <StatusPill
+          key="pagamento"
+          size="sm"
+          status={frequencia.status_pagamento}
+          label={
+            frequencia.status_pagamento === 'AUTORIZADO'
+              ? 'Autorizado'
+              : frequencia.status_pagamento === 'NEGADO'
+                ? 'Não autorizado'
+                : 'Pendente'
+          }
+        />
+      ) : (
+        <span key="pagamento" className="text-gray-300">
+          —
+        </span>
+      ),
+      <span key="prazo" className="text-xs">
+        <span className="block text-gray-700 tabular-nums">
+          {linha.prazo ? formatarData(linha.prazo) : '—'}
+        </span>
+        {frequencia?.fora_do_prazo && (
+          <span className="text-amber-600">
+            lançada em {formatarData(frequencia.lancada_em.slice(0, 10))}
+          </span>
+        )}
+      </span>,
+      <div key="acoes" className="flex flex-wrap justify-end gap-1.5">
+        {acoes.length > 0 ? (
+          acoes
+        ) : (
+          <span className="text-xs text-gray-400">
+            {linha.solicitada_em
+              ? `Solicitado em ${formatarData(linha.solicitada_em.slice(0, 10))}`
+              : 'Sem ações disponíveis'}
           </span>
         )}
       </div>,
-      <AcoesCell
-        key="acoes"
-        acoes={[
-          {
-            label: 'Ver frequências',
-            variant: 'outline',
-            onClick: () => setDetalhando({ linha, celulas }),
-          },
-        ]}
-      />,
     ]
   })
 
   return (
     <>
-      <PageHeader title="Situação das Frequências" />
-
-      {erro && <Alert tone="error">{erro}</Alert>}
-
-      <div className="mb-6 grid grid-cols-[repeat(3,1fr)] gap-4">
-        <StatCard
-          label="Cumpridas"
-          value={totais.REGISTRADA ?? 0}
-          icon={<IconCheck />}
-          color="green"
-        />
-        <StatCard
-          label="Não cumpridas"
-          value={totais.NAO_REGISTRADA ?? 0}
-          icon={<IconX />}
-          color="red"
-        />
-        <StatCard
-          label="Aguardando lançamento"
-          value={totais.NAO_INFORMADO ?? 0}
-          icon={<IconAlertTriangle />}
-          color="orange"
-        />
-      </div>
-
-      <div className="mb-4 flex flex-wrap items-end gap-4">
-        <FormField label="Ano" className="mb-0 min-w-[140px]">
-          <Select value={ano} onChange={(event) => setAno(Number(event.target.value))}>
-            {ANOS.map((opcao) => (
-              <option key={opcao} value={opcao}>
-                {opcao}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-        <FormField label="Coordenador de projeto" className="mb-0 min-w-[260px]">
-          <Select value={coordenador} onChange={(event) => trocarCoordenador(event.target.value)}>
-            <option value="">Todos</option>
-            {coordenadores.map((nome) => (
-              <option key={nome} value={nome}>
-                {nome}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-        <FormField label="Projeto" className="mb-0 min-w-[260px]">
-          <Select value={projeto} onChange={(event) => setProjeto(event.target.value)}>
-            <option value="">Todos</option>
-            {projetos.map((titulo) => (
-              <option key={titulo} value={titulo}>
-                {titulo}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-      </div>
-
-      <DataTable
-        columns={[
-          'Bolsista',
-          'Projeto',
-          'Cumpridas',
-          'Não cumpridas',
-          'Aguardando lançamento',
-          'Ações',
-        ]}
-        rows={linhas}
-        loading={carregando}
-        emptyMessage="Nenhum bolsista da sua área neste ano."
+      <PageHeader
+        title="Frequências"
+        description="Situação mensal dos bolsistas da área por edital. Os pagamentos são decididos pelos coordenadores de projeto no lançamento, com o formulário que você define."
       />
-
-      {detalhando && (
-        <FrequenciasDoBolsistaModal
-          linha={detalhando.linha}
-          celulas={detalhando.celulas}
-          ano={ano}
-          onFechar={() => setDetalhando(null)}
+      <Tabs
+        value={aba}
+        onChange={setAba}
+        tabs={[
+          { id: 'lancamentos', label: 'Lançamentos' },
+          { id: 'formulario', label: 'Formulário de frequência' },
+        ]}
+      />
+      {aba === 'formulario' ? (
+        <FormularioFrequenciaEditor />
+      ) : (
+        <>
+          {erro && <Alert tone="error">{erro}</Alert>}
+          <Card className="mb-4">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="w-80 max-w-full">
+                <FormField label="Edital" className="mb-0">
+                  <Select
+                    value={dados?.edital ?? ''}
+                    onChange={(e) => filtrar('edital', e.target.value)}
+                  >
+                    {(dados?.editais ?? []).map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.ano_codigo} · {item.nome}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+              </div>
+              <div className="w-44">
+                <FormField label="Mês de referência" className="mb-0">
+                  <Select value={dados?.mes ?? ''} onChange={(e) => filtrar('mes', e.target.value)}>
+                    {meses.map((opcao) => (
+                      <option key={opcao} value={opcao}>
+                        {formatarMesCurto(opcao)}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+              </div>
+              <div className="ml-auto pb-2 text-right text-xs text-gray-500">
+                {edital?.dia_limite_frequencia
+                  ? `Dia-limite: dia ${edital.dia_limite_frequencia} do mês seguinte`
+                  : 'Edital sem dia-limite definido'}
+              </div>
+            </div>
+          </Card>
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {[['TODOS', 'Todos'], ...SITUACOES].map(([id, rotulo]) => {
+              const quantidade =
+                id === 'TODOS' ? linhas.length : linhas.filter((l) => l.situacao === id).length
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSituacao(id)}
+                  className={`cursor-pointer rounded-full border-0 px-3 py-1 text-xs font-medium transition-colors ${situacao === id ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 ring-1 ring-gray-200 hover:ring-gray-300'}`}
+                >
+                  {rotulo} · {quantidade}
+                </button>
+              )
+            })}
+          </div>
+          <div className="mb-2 flex items-center justify-between">
+            <span role="status" className="text-[13px] text-gray-500">
+              {visiveis.length === 1 ? '1 bolsista' : `${visiveis.length} bolsistas`}
+            </span>
+            <Button
+              size="sm"
+              disabled={visiveis.length === 0}
+              loading={exportando}
+              onClick={exportar}
+            >
+              <IconDownload size={14} /> Exportar Excel
+            </Button>
+          </div>
+          <DataTable
+            columns={['Bolsista', 'Projeto · bolsa', 'Situação', 'Pagamento', 'Prazo', '']}
+            rows={rows}
+            loading={!dados && !erro}
+            emptyMessage="Nenhum bolsista nesta situação."
+          />
+        </>
+      )}
+      {comprovante && (
+        <ComprovantesDoMesModal
+          vinculoId={comprovante.vinculo_id}
+          mes={comprovante.mes_referencia}
+          onFechar={() => setComprovante(null)}
         />
       )}
     </>

@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
@@ -18,6 +19,8 @@ def whoami(request):
             "nome": user.nome,
             "role": user.role,
             "modo_dev": settings.DEBUG,
+            # Data do servidor: as telas não usam o relógio do navegador (ex.: ano padrão).
+            "hoje": timezone.localdate(),
             **perfil,
         }
     )

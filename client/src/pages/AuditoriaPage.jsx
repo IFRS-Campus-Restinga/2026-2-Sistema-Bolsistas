@@ -7,6 +7,7 @@ import {
   Button,
   DataTable,
   FormField,
+  Hint,
   PageHeader,
   Paginacao,
   Select,
@@ -257,7 +258,7 @@ export default function AuditoriaPage() {
 
   return (
     <>
-      <PageHeader title="Auditoria" />
+      <PageHeader title="Auditoria" description="Registro das ações relevantes no sistema." />
 
       <form
         onSubmit={filtrar}
@@ -349,11 +350,13 @@ export default function AuditoriaPage() {
           <Button type="button" variant="outline" onClick={limpar} className={ALTURA_FILTRO}>
             Limpar
           </Button>
-          <Button type="submit" variant="accent" loading={carregando} className={ALTURA_FILTRO}>
+          <Button type="submit" variant="primary" loading={carregando} className={ALTURA_FILTRO}>
             Filtrar
           </Button>
         </div>
       </form>
+
+      <Hint>Clique em uma ação, usuário ou entidade na tabela para filtrar por ela.</Hint>
 
       {erro && <Alert tone="error">{erro}</Alert>}
 

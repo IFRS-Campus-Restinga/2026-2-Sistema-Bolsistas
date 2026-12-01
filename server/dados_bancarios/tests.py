@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.models import Aluno, CoordenadorProjeto, Usuario
+from auditoria.models import LogAuditoria
 from bolsas.models import Bolsa
 from editais.models import Edital
 from inscricoes.models import Inscricao, StatusInscricao
@@ -44,6 +45,7 @@ class MeusDadosBancariosTests(APITestCase):
             "banco": "Banco do Brasil",
             "agencia": "1234-5",
             "conta": "67890-1",
+            "autoriza_uso_dados": "true",
         }
         if incluir_comprovante:
             dados["comprovante"] = SimpleUploadedFile(
@@ -88,6 +90,19 @@ class MeusDadosBancariosTests(APITestCase):
         self.assertEqual(response.data["matricula"], "2026000001")
         self.assertEqual(response.data["curso"], "Engenharia de Software")
         self.assertEqual(response.data["cpf"], "52998224725")
+
+    def test_periodo_do_curso_e_opcional_e_validado(self):
+        """#548: o período aparece junto do curso; é opcional e vai de 1 a 20."""
+        sem_periodo = self.client.put(self.url, self.dados_validos(), format="multipart")
+        invalido = self.client.put(self.url, self.dados_validos(periodo="0"), format="multipart")
+        com_periodo = self.client.put(self.url, self.dados_validos(periodo="4"), format="multipart")
+
+        self.assertEqual(sem_periodo.status_code, 201)
+        self.assertEqual(invalido.status_code, 400)
+        self.assertEqual(com_periodo.status_code, 200, com_periodo.data)
+        self.assertEqual(com_periodo.data["periodo"], 4)
+        self.aluno.refresh_from_db()
+        self.assertEqual(self.aluno.periodo, 4)
 
     def test_edicao_atualiza_o_mesmo_cadastro(self):
         self.client.put(
@@ -422,3 +437,90 @@ class ConsultaDadosBancariosTests(APITestCase):
         self.assertEqual(response.status_code, 403)
         self.dados.refresh_from_db()
         self.assertEqual(self.dados.banco, "Banco Teste")
+
+
+class IdentificacaoTests(APITestCase):
+    """Meu cadastro: identificação separada da conta bancária."""
+
+    def setUp(self):
+        pasta = TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        media = override_settings(MEDIA_ROOT=pasta.name)
+        media.enable()
+        self.addCleanup(media.disable)
+        self.usuario = Usuario.objects.create_user(
+            username="ident", email="ident@example.com", nome="Ident", role=Usuario.Role.ALUNO
+        )
+        self.aluno = Aluno.objects.create(usuario=self.usuario)
+        self.url = reverse("dados_bancarios:identificacao")
+        self.client.force_authenticate(self.usuario)
+
+    def test_aluno_preenche_a_identificacao(self):
+        vazio = self.client.get(self.url).data
+
+        resposta = self.client.patch(
+            self.url,
+            {
+                "matricula": "2026000009",
+                "cpf": "529.982.247-25",
+                "curso": "Informática",
+                "periodo": 3,
+                "data_nascimento": "2000-05-10",
+                "autoriza_uso_dados": True,
+            },
+            format="json",
+        )
+
+        self.assertFalse(vazio["identificacao_completa"])
+        self.assertEqual(resposta.status_code, 200, resposta.data)
+        self.assertTrue(resposta.data["identificacao_completa"])
+        self.assertTrue(resposta.data["completos"])
+        self.aluno.refresh_from_db()
+        self.assertEqual(self.aluno.cpf, "52998224725")
+        self.assertEqual(self.aluno.periodo, 3)
+
+    def test_valida_cpf_e_responsavel_do_menor(self):
+        cpf = self.client.patch(self.url, {"cpf": "123"}, format="json")
+        menor = self.client.patch(
+            self.url, {"data_nascimento": "2015-01-01", "nome_responsavel_legal": ""}, format="json"
+        )
+
+        self.assertEqual(cpf.status_code, 400)
+        self.assertIn("cpf", cpf.data)
+        self.assertEqual(menor.status_code, 400)
+
+    def test_dados_bancarios_sem_identificacao_ficam_incompletos(self):
+        resposta = self.client.put(
+            reverse("dados_bancarios:meus"),
+            {
+                "banco": "Banco do Brasil",
+                "agencia": "1234",
+                "conta": "5678-9",
+                "autoriza_uso_dados": "true",
+                "comprovante": SimpleUploadedFile(
+                    "c.pdf", b"conteudo", content_type="application/pdf"
+                ),
+            },
+            format="multipart",
+        )
+
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        self.assertFalse(resposta.data["cadastro_completo"])
+
+    def test_primeiro_salvamento_exige_a_autorizacao_de_uso_dos_dados(self):
+        sem_aceite = self.client.patch(self.url, {"curso": "Informática"}, format="json")
+        com_aceite = self.client.patch(
+            self.url, {"curso": "Informática", "autoriza_uso_dados": True}, format="json"
+        )
+        depois = self.client.patch(self.url, {"curso": "Química"}, format="json")
+
+        self.assertEqual(sem_aceite.status_code, 400)
+        self.assertIn("autoriza_uso_dados", sem_aceite.data)
+        self.assertEqual(com_aceite.status_code, 200, com_aceite.data)
+        self.assertIsNotNone(com_aceite.data["autorizacao_dados_em"])
+        self.assertIn("Lei 13.709/2018", com_aceite.data["texto_autorizacao_dados"])
+        # Depois do aceite, os próximos salvamentos não pedem de novo.
+        self.assertEqual(depois.status_code, 200, depois.data)
+        self.assertTrue(
+            LogAuditoria.objects.filter(descricao__startswith="Aluno autorizou").exists()
+        )

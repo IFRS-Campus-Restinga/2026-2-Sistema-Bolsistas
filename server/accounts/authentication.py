@@ -19,6 +19,8 @@ from .models import (
 HUB_GROUP_ADMIN = "admin"
 HUB_ACCESS_PROFILE_ALUNO = "aluno"
 HUB_ACCESS_PROFILE_SERVIDOR = "servidor"
+# Ids dos usuários de demonstração (login dev): não existem no HUB.
+PREFIXO_USUARIO_DEV = "00000000-0000-0000-0000-"
 
 PERFIL_MODEL_POR_ROLE = {
     Usuario.Role.ALUNO: Aluno,
@@ -55,6 +57,9 @@ class HubJWTAuthentication(BaseAuthentication):
 
     def _sync_usuario(self, user_id: str, hub_groups: list[str], token: str) -> Usuario:
         usuario = Usuario.objects.filter(pk=user_id).first()
+        if settings.DEBUG and usuario and str(user_id).startswith(PREFIXO_USUARIO_DEV):
+            # Sem consultar o HUB, que não conhece o usuário e pode nem estar no ar.
+            return usuario
         dados_hub = fetch_hub_user_data(str(user_id), token)
 
         if dados_hub is None and usuario is not None:

@@ -17,9 +17,17 @@ from accounts.models import Aluno, CoordenadorArea, CoordenadorProjeto, TipoArea
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria, LogAuditoria
 from bolsas.models import Bolsa, StatusBolsa
 from bolsistas.services import alunos_com_vinculo_ativo, tem_vinculo_ativo
+from dados_bancarios.models import DadosBancarios
 from editais.models import Edital
 from frequencias.tests import CenarioFrequencia
-from inscricoes.models import Inscricao, Recurso, StatusInscricao, StatusRecurso
+from inscricoes.models import (
+    Documento,
+    Inscricao,
+    Recurso,
+    StatusInscricao,
+    StatusRecurso,
+    TipoDocumento,
+)
 from notificacoes.models import Notificacao
 from notificacoes.services import Destino
 from projetos.models import Projeto
@@ -28,7 +36,11 @@ from vinculo_direto.models import ConviteVinculoDireto, StatusConvite
 
 from .models import (
     CancelamentoVaga,
+    DestinoVaga,
+    DocumentoCancelamento,
+    OrigemDesligamento,
     OrigemVinculo,
+    ProcessoDesligamento,
     RelatorioFinal,
     SituacaoRelatorio,
     SolicitacaoDesligamento,
@@ -666,7 +678,8 @@ class BolsistasDoCoordenadorTests(CenarioBolsista):
         self.client.force_authenticate(self.coordenador)
 
     def test_lista_bolsistas_dos_projetos_do_coordenador(self):
-        with self.assertNumQueries(1):
+        # Uma consulta dos vínculos e uma das frequências recentes.
+        with self.assertNumQueries(2):
             response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, 200)
@@ -677,6 +690,28 @@ class BolsistasDoCoordenadorTests(CenarioBolsista):
         self.assertEqual(ana["projeto_titulo"], "Projeto")
         self.assertFalse(ana["pode_solicitar_relatorio"])
         self.assertTrue(bia["pode_solicitar_relatorio"])
+
+    def test_traz_as_quatro_frequencias_mais_recentes(self):
+        from frequencias.models import Frequencia
+
+        hoje = timezone.localdate().replace(day=1)
+        meses = []
+        for _ in range(5):
+            hoje = (hoje - timedelta(days=1)).replace(day=1)
+            meses.append(hoje)
+        for indice, mes in enumerate(meses):
+            Frequencia.objects.create(
+                vinculo=self.vinculo_ana,
+                mes_referencia=mes,
+                registrada=indice != 0,
+                lancada_por=self.coordenador,
+            )
+
+        ana = next(item for item in self.client.get(self.url).data if item["aluno_nome"] == "ana")
+
+        recentes = ana["frequencias_recentes"]
+        self.assertEqual([item["mes"] for item in recentes], sorted(meses)[-4:])
+        self.assertFalse(recentes[-1]["registrada"])
 
     def test_coordenador_de_outro_projeto_nao_ve_os_bolsistas(self):
         outro = Usuario.objects.create_user(
@@ -874,6 +909,15 @@ class BolsasDoCoordenadorProjetoTests(CenarioBolsista):
         response = self.client.get(reverse("bolsistas:bolsas-do-coordenador-projeto"))
         self.assertEqual(response.status_code, 200, response.data)
         return response.data
+
+    def test_informa_os_dias_ate_o_fim_da_vigencia(self):
+        self.bolsa.data_fim_vigencia = timezone.localdate() + timedelta(days=12)
+        self.bolsa.save(update_fields=["data_fim_vigencia"])
+
+        [bolsa] = self.listar()
+
+        self.assertEqual(bolsa["dias_ate_fim_vigencia"], 12)
+        self.assertEqual(bolsa["modalidade"], "BICT")
 
     def test_lista_bolsistas_e_motivos_de_bloqueio(self):
         self.relatorio(self.vinculo_ana, SituacaoRelatorio.APROVADO)
@@ -1293,14 +1337,24 @@ class DesligamentoECancelamentoTests(CenarioBolsista):
         self.bolsa.save(update_fields=["coordenador_area"])
         self.vinculo_ana = self.vinculo("ana")
 
-    def pedir_como_aluno(self, motivo="Não consigo continuar no projeto."):
+    def pedir_como_aluno(
+        self, motivo="Não consigo continuar no projeto.", categoria="TRABALHO", declaracao=True
+    ):
         self.client.force_authenticate(self.vinculo_ana.aluno)
         return self.client.post(
             reverse(
                 "bolsistas:solicitar-meu-desligamento",
                 kwargs={"pk": self.vinculo_ana.pk},
             ),
-            {"motivo": motivo},
+            {"motivo": motivo, "categoria": categoria, "declaracao_aceita": declaracao},
+            format="json",
+        )
+
+    def confirmar_como_coordenador(self, pedido_id, observacao=""):
+        self.client.force_authenticate(self.coordenador)
+        return self.client.post(
+            reverse("bolsistas:confirmar-desligamento", kwargs={"pk": pedido_id}),
+            {"observacao": observacao},
             format="json",
         )
 
@@ -1313,34 +1367,48 @@ class DesligamentoECancelamentoTests(CenarioBolsista):
             format="json",
         )
 
-    def test_aluno_cria_pedido_pendente_com_motivo(self):
+    def test_aluno_cria_pedido_com_protocolo_declaracao_registro_e_avisos(self):
         response = self.pedir_como_aluno()
 
         self.assertEqual(response.status_code, 201, response.data)
         pedido = SolicitacaoDesligamento.objects.get()
         self.assertEqual(pedido.status, StatusSolicitacaoDesligamento.PENDENTE)
-        self.assertEqual(pedido.solicitante, self.vinculo_ana.aluno)
+        self.assertEqual(pedido.categoria, "TRABALHO")
+        self.assertIsNotNone(pedido.declaracao_aceita_em)
+        self.assertRegex(response.data["protocolo"], r"^DES-\d{8}-\d{3}$")
+        self.assertEqual(response.data["comprovante"]["protocolo"], response.data["protocolo"])
+        self.assertIn("declaracao", response.data["comprovante"])
         self.vinculo_ana.refresh_from_db()
         self.assertEqual(self.vinculo_ana.status, StatusVinculo.ATIVO)
+        self.assertTrue(
+            LogAuditoria.objects.filter(
+                entidade=EntidadeAuditoria.DESLIGAMENTO,
+                acao=AcaoAuditoria.CRIACAO,
+                entidade_id=str(pedido.pk),
+            ).exists()
+        )
+        avisados = set(
+            Notificacao.objects.filter(titulo="Pedido de desligamento").values_list(
+                "destinatario_id", flat=True
+            )
+        )
+        self.assertEqual(avisados, {self.coordenador.id, self.area.id})
 
-    def test_aluno_precisa_informar_motivo_e_nao_duplica_pedido(self):
+    def test_pedido_exige_motivo_categoria_e_declaracao_e_nao_duplica(self):
         self.assertEqual(self.pedir_como_aluno(" ").status_code, 400)
+        self.assertEqual(self.pedir_como_aluno(categoria="").status_code, 400)
+        self.assertEqual(self.pedir_como_aluno(declaracao=False).status_code, 400)
         self.assertEqual(self.pedir_como_aluno().status_code, 201)
 
         response = self.pedir_como_aluno("Outro motivo")
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("pendente", response.data["detail"])
+        self.assertIn("em análise", response.data["detail"])
 
-    def test_coordenador_aprova_pedido_e_desliga_vinculo(self):
+    def test_coordenador_confirma_pedido_e_desliga_vinculo(self):
         pedido_id = self.pedir_como_aluno().data["id"]
-        self.client.force_authenticate(self.coordenador)
 
-        response = self.client.post(
-            reverse("bolsistas:decidir-desligamento", kwargs={"pk": pedido_id}),
-            {"aprovar": True},
-            format="json",
-        )
+        response = self.confirmar_como_coordenador(pedido_id, "Obrigado pela dedicação.")
 
         self.assertEqual(response.status_code, 200, response.data)
         self.vinculo_ana.refresh_from_db()
@@ -1349,29 +1417,102 @@ class DesligamentoECancelamentoTests(CenarioBolsista):
         self.assertEqual(self.vinculo_ana.status, StatusVinculo.DESLIGADO)
         self.assertIsNotNone(self.vinculo_ana.desligado_em)
         self.assertEqual(pedido.status, StatusSolicitacaoDesligamento.APROVADA)
+        self.assertEqual(pedido.justificativa_decisao, "Obrigado pela dedicação.")
         self.assertIsNotNone(pedido.notificada_area_em)
         self.assertEqual(self.bolsa.status, StatusBolsa.EM_SELECAO)
+        self.assertTrue(
+            LogAuditoria.objects.filter(
+                entidade=EntidadeAuditoria.DESLIGAMENTO, acao=AcaoAuditoria.APROVACAO
+            ).exists()
+        )
+        self.assertIn("efetivado", response.data["comprovante"]["situacao"]["rotulo"])
 
-    def test_coordenador_rejeita_pedido_com_justificativa(self):
+    def test_coordenador_nao_tem_rota_para_recusar(self):
+        """Se o bolsista quer sair, o coordenador só confirma: não existe recusa."""
         pedido_id = self.pedir_como_aluno().data["id"]
         self.client.force_authenticate(self.coordenador)
-        url = reverse("bolsistas:decidir-desligamento", kwargs={"pk": pedido_id})
 
-        sem_justificativa = self.client.post(url, {"aprovar": False}, format="json")
         response = self.client.post(
-            url,
-            {"aprovar": False, "justificativa": "Ajustaremos a carga horária."},
+            f"/api/bolsistas/desligamentos/{pedido_id}/decisao/",
+            {"aprovar": False, "justificativa": "Fique mais um mês."},
             format="json",
         )
 
-        self.assertEqual(sem_justificativa.status_code, 400)
+        self.assertEqual(response.status_code, 404)
+
+    def test_aluno_cancela_pedido_em_analise(self):
+        pedido_id = self.pedir_como_aluno().data["id"]
+        url = reverse("bolsistas:cancelar-meu-desligamento", kwargs={"pk": pedido_id})
+
+        response = self.client.post(url)
+        de_novo = self.client.post(url)
+        confirmar = self.confirmar_como_coordenador(pedido_id)
+
         self.assertEqual(response.status_code, 200, response.data)
+        pedido = SolicitacaoDesligamento.objects.get(pk=pedido_id)
+        self.assertEqual(pedido.status, StatusSolicitacaoDesligamento.CANCELADA)
+        self.assertIsNotNone(pedido.cancelada_em)
+        self.assertEqual(de_novo.status_code, 400)
+        self.assertEqual(confirmar.status_code, 400)
         self.vinculo_ana.refresh_from_db()
         self.assertEqual(self.vinculo_ana.status, StatusVinculo.ATIVO)
-        self.assertEqual(
-            SolicitacaoDesligamento.objects.get(pk=pedido_id).status,
-            StatusSolicitacaoDesligamento.REJEITADA,
+        self.assertTrue(
+            LogAuditoria.objects.filter(
+                entidade=EntidadeAuditoria.DESLIGAMENTO, acao=AcaoAuditoria.CANCELAMENTO
+            ).exists()
         )
+        # Depois de cancelar, pode pedir de novo.
+        self.assertEqual(self.pedir_como_aluno().status_code, 201)
+
+    def test_outro_aluno_nao_cancela_o_pedido(self):
+        pedido_id = self.pedir_como_aluno().data["id"]
+        self.client.force_authenticate(self.aluno("intrusa"))
+
+        response = self.client.post(
+            reverse("bolsistas:cancelar-meu-desligamento", kwargs={"pk": pedido_id})
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_pedido_parado_ha_mais_de_tres_dias_vira_pendencia_da_area(self):
+        pedido_id = self.pedir_como_aluno().data["id"]
+        self.client.force_authenticate(self.area)
+        recente = self.client.get(reverse("frequencias:pendencias-area")).data
+        SolicitacaoDesligamento.objects.filter(pk=pedido_id).update(
+            solicitada_em=timezone.now() - timedelta(days=5)
+        )
+
+        parado = self.client.get(reverse("frequencias:pendencias-area")).data
+
+        self.assertEqual(recente["desligamentos"], [])
+        desligamentos = parado["desligamentos"]
+        self.assertEqual([item["id"] for item in desligamentos], [pedido_id])
+        self.assertEqual(desligamentos[0]["dias"], 5)
+
+    def test_termo_pendente_aparece_nas_pendencias_da_area(self):
+        """#559: vínculo aguardando o termo aparece em Pendências, com a situação do envio."""
+        self.vinculo_ana.status = StatusVinculo.AGUARDANDO_TERMO
+        self.vinculo_ana.save(update_fields=["status"])
+        self.client.force_authenticate(self.area)
+
+        termos = self.client.get(reverse("frequencias:pendencias-area")).data["termos"]
+
+        self.assertEqual([item["vinculo_id"] for item in termos], [self.vinculo_ana.id])
+        self.assertEqual(termos[0]["situacao"], "NAO_ENVIADO")
+
+    def test_comprovante_pdf_para_aluno_coordenador_e_area(self):
+        pedido_id = self.pedir_como_aluno().data["id"]
+        url = reverse("bolsistas:comprovante-desligamento", kwargs={"pk": pedido_id})
+
+        for usuario in (self.vinculo_ana.aluno, self.coordenador, self.area):
+            self.client.force_authenticate(usuario)
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Content-Type"], "application/pdf")
+            self.assertTrue(response.content.startswith(b"%PDF"))
+
+        self.client.force_authenticate(self.coordenador_de_area("outra", TipoArea.PESQUISA))
+        self.assertEqual(self.client.get(url).status_code, 404)
 
     def test_coordenador_desliga_imediatamente_e_area_toma_ciencia(self):
         response = self.desligar_como_coordenador()
@@ -1391,55 +1532,338 @@ class DesligamentoECancelamentoTests(CenarioBolsista):
         pedido.refresh_from_db()
         self.assertIsNotNone(pedido.ciencia_area_em)
 
-    def test_cancelamento_reduz_somente_a_vaga_desocupada(self):
-        segundo = self.vinculo("bia")
-        terceiro = self.vinculo("carla")
-        self.desligar_como_coordenador(self.vinculo_ana)
-        self.client.force_authenticate(self.coordenador)
+    def test_area_ve_pedido_em_analise_mas_so_toma_ciencia_do_efetivado(self):
+        """#558: o pedido em análise aparece em Movimentações, sem ciência."""
+        pedido_id = self.pedir_como_aluno().data["id"]
+        self.client.force_authenticate(self.area)
 
-        response = self.client.post(
-            reverse("bolsistas:cancelar-vaga", kwargs={"pk": self.vinculo_ana.pk}),
-            {"motivo": "Não há prazo para convocar suplente."},
+        lista = self.client.get(reverse("bolsistas:desligamentos-area"))
+        ciencia = self.client.post(
+            reverse("bolsistas:ciencia-desligamento", kwargs={"pk": pedido_id})
+        )
+
+        self.assertEqual([item["status"] for item in lista.data], ["PENDENTE"])
+        self.assertEqual(ciencia.status_code, 404)
+
+    def test_area_toma_ciencia_do_vinculo_direto_aprovado(self):
+        """#558: vínculos diretos aprovados na aba de Movimentações, com ciência e contador."""
+        aprovado = ConviteVinculoDireto.objects.create(
+            bolsa=self.bolsa,
+            aluno=self.aluno("dora"),
+            coordenador_solicitante=self.coordenador,
+            status=StatusConvite.APROVADO,
+            data_decisao=timezone.now(),
+        )
+        ConviteVinculoDireto.objects.create(
+            bolsa=self.bolsa,
+            aluno=self.aluno("eva"),
+            coordenador_solicitante=self.coordenador,
+            status=StatusConvite.ENVIADO,
+        )
+        self.client.force_authenticate(self.area)
+        contador_antes = self.client.get(reverse("monitoramento:contadores-menu")).data
+
+        lista = self.client.get(reverse("bolsistas:vinculos-diretos-area"))
+        ciencia = self.client.post(
+            reverse("bolsistas:ciencia-vinculo-direto", kwargs={"pk": aprovado.pk})
+        )
+        contador_depois = self.client.get(reverse("monitoramento:contadores-menu")).data
+
+        self.assertEqual([item["aluno_nome"] for item in lista.data], ["dora"])
+        self.assertEqual(ciencia.status_code, 200)
+        aprovado.refresh_from_db()
+        self.assertIsNotNone(aprovado.ciencia_area_em)
+        self.assertEqual(contador_antes["movimentacoes"] - contador_depois["movimentacoes"], 1)
+
+    def test_outra_area_nao_ve_nem_toma_ciencia_do_vinculo_direto(self):
+        aprovado = ConviteVinculoDireto.objects.create(
+            bolsa=self.bolsa,
+            aluno=self.aluno("dora"),
+            coordenador_solicitante=self.coordenador,
+            status=StatusConvite.APROVADO,
+        )
+        self.client.force_authenticate(self.coordenador_de_area("outra", TipoArea.PESQUISA))
+
+        lista = self.client.get(reverse("bolsistas:vinculos-diretos-area"))
+        ciencia = self.client.post(
+            reverse("bolsistas:ciencia-vinculo-direto", kwargs={"pk": aprovado.pk})
+        )
+
+        self.assertEqual(lista.data, [])
+        self.assertEqual(ciencia.status_code, 404)
+
+    # Desligamento em etapas (#575): termo, relatório final e destino da vaga.
+
+    def processo_da_ana(self):
+        self.desligar_como_coordenador()
+        return SolicitacaoDesligamento.objects.get(vinculo=self.vinculo_ana).processo
+
+    def destino(self, processo, destino, justificativa=""):
+        self.client.force_authenticate(self.coordenador)
+        return self.client.post(
+            reverse("bolsistas:destino-vaga", kwargs={"pk": processo.solicitacao_id}),
+            {"destino": destino, "justificativa": justificativa},
             format="json",
         )
 
-        self.assertEqual(response.status_code, 201, response.data)
-        self.bolsa.refresh_from_db()
-        segundo.refresh_from_db()
-        terceiro.refresh_from_db()
-        self.assertEqual(self.bolsa.quantidade_vagas, 3)
-        self.assertEqual(self.bolsa.status, StatusBolsa.PREENCHIDA)
-        self.assertEqual(segundo.status, StatusVinculo.ATIVO)
-        self.assertEqual(terceiro.status, StatusVinculo.ATIVO)
-        self.assertTrue(CancelamentoVaga.objects.filter(vinculo=self.vinculo_ana).exists())
+    def avaliar(self, documento, aprovar, parecer=""):
+        self.client.force_authenticate(self.area)
+        return self.client.post(
+            reverse("bolsistas:avaliar-cancelamento", kwargs={"pk": documento.pk}),
+            {"aprovar": aprovar, "parecer": parecer},
+            format="json",
+        )
 
-    def test_cancelamento_da_unica_vaga_cancela_a_bolsa(self):
+    def test_desligamento_abre_etapas_solicita_relatorio_e_reserva_a_vaga(self):
         self.bolsa.quantidade_vagas = 1
         self.bolsa.save(update_fields=["quantidade_vagas"])
-        self.desligar_como_coordenador()
-        self.client.force_authenticate(self.coordenador)
 
-        response = self.client.post(
-            reverse("bolsistas:cancelar-vaga", kwargs={"pk": self.vinculo_ana.pk}),
-            {"motivo": "Não haverá substituição."},
-            format="json",
+        processo = self.processo_da_ana()
+
+        self.vinculo_ana.refresh_from_db()
+        self.bolsa.refresh_from_db()
+        self.assertEqual(self.vinculo_ana.status, StatusVinculo.DESLIGADO)
+        self.assertEqual(processo.destino, DestinoVaga.PENDENTE)
+        self.assertEqual(
+            RelatorioFinal.objects.get(vinculo=self.vinculo_ana).situacao,
+            SituacaoRelatorio.SOLICITADO,
+        )
+        # A vaga fica reservada enquanto o destino não é definido.
+        self.assertEqual(self.bolsa.status, StatusBolsa.PREENCHIDA)
+        self.client.force_authenticate(self.vinculo_ana.aluno)
+        etapas = self.client.get(reverse("bolsistas:meus-vinculos")).data[0]["desligamento"]
+        self.assertEqual(
+            etapas["etapas"],
+            {"termo": "ALUNO", "relatorio": "ALUNO", "vaga": "COORDENADOR", "concluido": False},
         )
 
-        self.assertEqual(response.status_code, 201, response.data)
+    def test_termo_de_desligamento_segue_o_fluxo_do_termo_de_compromisso(self):
+        processo = self.processo_da_ana()
+        pasta = TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        media = override_settings(MEDIA_ROOT=pasta.name)
+        media.enable()
+        self.addCleanup(media.disable)
+        pk = processo.solicitacao_id
+
+        def enviar_como_aluno():
+            self.client.force_authenticate(self.vinculo_ana.aluno)
+            return self.client.post(
+                reverse("bolsistas:termo-desligamento", kwargs={"pk": pk}),
+                {"arquivo": SimpleUploadedFile("termo.pdf", b"%PDF-1.4", "application/pdf")},
+                format="multipart",
+            )
+
+        self.assertEqual(enviar_como_aluno().status_code, 200)
+        self.client.force_authenticate(self.coordenador)
+        recusa = self.client.post(
+            reverse("bolsistas:termo-desligamento-recusar", kwargs={"pk": pk}),
+            {"motivo": "Falta a assinatura."},
+            format="json",
+        )
+        self.assertEqual(recusa.data["termo"]["motivo_recusa"], "Falta a assinatura.")
+        self.assertIsNone(recusa.data["termo"]["aluno"])
+        self.assertEqual(enviar_como_aluno().status_code, 200)
+        self.client.force_authenticate(self.coordenador)
+        final = self.client.post(
+            reverse("bolsistas:termo-desligamento-final", kwargs={"pk": pk}),
+            {"arquivo": SimpleUploadedFile("final.pdf", b"%PDF-1.4", "application/pdf")},
+            format="multipart",
+        )
+
+        self.assertEqual(final.status_code, 200, final.data)
+        self.assertEqual(final.data["etapas"]["termo"], "OK")
+        self.client.force_authenticate(self.vinculo_ana.aluno)
+        arquivo = self.client.get(
+            reverse("bolsistas:termo-desligamento-arquivo", kwargs={"pk": pk, "qual": "final"})
+        )
+        self.assertEqual(arquivo.status_code, 200)
+        b"".join(arquivo.streaming_content)
+        arquivo.close()
+
+    def test_manter_a_vaga_reabre_a_bolsa(self):
+        processo = self.processo_da_ana()
+
+        response = self.destino(processo, "MANTER")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.bolsa.refresh_from_db()
+        self.assertEqual(self.bolsa.status, StatusBolsa.EM_SELECAO)
+        self.assertEqual(response.data["etapas"]["vaga"], "OK")
+        self.assertEqual(self.destino(processo, "CANCELAR", "De novo.").status_code, 400)
+
+    def test_cancelamento_aprovado_reduz_a_vaga_e_cancela_a_bolsa_se_era_a_ultima(self):
+        self.vinculo("bia")
+        processo = self.processo_da_ana()
+
+        self.assertEqual(self.destino(processo, "CANCELAR").status_code, 400)
+        response = self.destino(processo, "CANCELAR", "Não haverá substituição.")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertRegex(response.data["cancelamento"]["protocolo"], r"^CAN-\d{4}-\d{3}$")
+        self.assertEqual(response.data["etapas"]["vaga"], "AREA")
+        documento = DocumentoCancelamento.objects.get()
+        self.assertEqual(self.avaliar(documento, aprovar=True).status_code, 200)
+        self.bolsa.refresh_from_db()
+        # 3 vagas, uma cancelada e uma ocupada pela Bia: continua com uma vaga aberta.
+        self.assertEqual(self.bolsa.status, StatusBolsa.EM_SELECAO)
+        self.assertTrue(CancelamentoVaga.objects.filter(vinculo=self.vinculo_ana).exists())
+
+        self.bolsa.quantidade_vagas = 1
+        self.bolsa.save(update_fields=["quantidade_vagas"])
+        from bolsistas.services import atualizar_status_preenchimento
+
+        atualizar_status_preenchimento(self.bolsa)
         self.bolsa.refresh_from_db()
         self.assertEqual(self.bolsa.status, StatusBolsa.CANCELADA)
 
-    def test_nao_cancela_vaga_de_vinculo_ativo(self):
-        self.client.force_authenticate(self.coordenador)
+    def test_cancelamento_recusado_reabre_a_vaga_e_exige_parecer(self):
+        processo = self.processo_da_ana()
+        self.destino(processo, "CANCELAR", "Projeto vai encerrar.")
+        documento = DocumentoCancelamento.objects.get()
 
-        response = self.client.post(
-            reverse("bolsistas:cancelar-vaga", kwargs={"pk": self.vinculo_ana.pk}),
-            {"motivo": "Sem substituição."},
-            format="json",
+        self.assertEqual(self.avaliar(documento, aprovar=False).status_code, 400)
+        response = self.avaliar(documento, aprovar=False, parecer="O projeto continua.")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.bolsa.refresh_from_db()
+        self.assertEqual(self.bolsa.status, StatusBolsa.EM_SELECAO)
+        self.assertFalse(CancelamentoVaga.objects.exists())
+        self.client.force_authenticate(self.area)
+        lista = self.client.get(reverse("bolsistas:cancelamentos-area"))
+        self.assertEqual(lista.data[0]["status"], "RECUSADO")
+        self.assertEqual(self.avaliar(documento, aprovar=True).status_code, 400)
+
+    def test_aluno_desligado_envia_o_relatorio_final(self):
+        self.processo_da_ana()
+        self.client.force_authenticate(self.vinculo_ana.aluno)
+
+        vinculo = self.client.get(reverse("bolsistas:meus-vinculos")).data[0]
+
+        self.assertTrue(vinculo["pode_enviar_relatorio"], vinculo["motivo_bloqueio"])
+
+
+class DocumentosVinculoDaAreaTests(CenarioBolsista):
+    def test_coordenador_consulta_documentos_e_dados_bancarios_do_vinculo(self):
+        vinculo = self.vinculo()
+        perfil = Aluno.objects.create(usuario=vinculo.aluno)
+        DadosBancarios.objects.create(
+            aluno=perfil,
+            banco="Banco teste",
+            agencia="1234",
+            conta="5678",
+            comprovante=SimpleUploadedFile("banco.pdf", b"banco"),
+        )
+        TermoCompromisso.objects.create(
+            vinculo=vinculo,
+            tipo=TipoTermo.MAIOR,
+            data_nascimento=date(2000, 1, 1),
+            gerado_por=self.coordenador,
+            arquivo_gerado=SimpleUploadedFile("termo.docx", b"termo"),
+            arquivo_assinado=SimpleUploadedFile("assinado.pdf", b"assinado"),
+        )
+        for tipo in (TipoDocumento.IDENTIDADE, TipoDocumento.COMPROVANTE_MATRICULA):
+            Documento.objects.create(
+                inscricao=vinculo.indicacao.inscricao,
+                tipo=tipo,
+                nome_original="documento.pdf",
+                arquivo=SimpleUploadedFile("documento.pdf", tipo.encode()),
+            )
+        area = self.coordenador_de_area("ensino", TipoArea.ENSINO)
+        detalhe = reverse("bolsistas:documentos-vinculo-area", kwargs={"pk": vinculo.pk})
+        self.client.force_authenticate(area)
+        lista = self.client.get(reverse("bolsistas:vinculos-area"))
+        self.assertEqual([item["id"] for item in lista.data], [vinculo.pk])
+        self.assertEqual(lista.data[0]["projeto_id"], self.bolsa.projeto_id)
+        self.assertEqual(lista.data[0]["edital_id"], self.edital.pk)
+        self.assertNotIn("dados_bancarios", lista.data[0])
+        resposta = self.client.get(detalhe)
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.data["dados_bancarios"]["conta"], "5678")
+        documentos = {doc["id"]: doc["arquivo"] for doc in resposta.data["documentos"]}
+        self.assertEqual(
+            set(documentos),
+            {"termo-gerado", "termo-final", "comprovante-bancario", "identidade", "atestado"},
+        )
+        arquivo = self.client.get(documentos["identidade"])
+        self.assertEqual(arquivo.status_code, 200)
+        self.assertEqual(b"".join(arquivo.streaming_content), b"IDENTIDADE")
+
+        outra_area = self.coordenador_de_area("pesquisa", TipoArea.PESQUISA)
+        self.client.force_authenticate(outra_area)
+        self.assertEqual(self.client.get(reverse("bolsistas:vinculos-area")).data, [])
+        self.assertEqual(self.client.get(detalhe).status_code, 404)
+        self.assertEqual(self.client.get(documentos["identidade"]).status_code, 404)
+        self.client.force_authenticate(vinculo.aluno)
+        self.assertEqual(self.client.get(detalhe).status_code, 403)
+
+    def test_documentos_incluem_relatorio_final_e_termos_de_desligamento(self):
+        vinculo = self.vinculo()
+        RelatorioFinal.objects.create(
+            vinculo=vinculo,
+            solicitado_por=self.coordenador,
+            situacao=SituacaoRelatorio.AGUARDANDO_AVALIACAO,
+            arquivo=SimpleUploadedFile("relatorio.pdf", b"relatorio"),
+            nome_original="relatorio.pdf",
+            enviado_em=timezone.now(),
+        )
+        solicitacao = SolicitacaoDesligamento.objects.create(
+            vinculo=vinculo,
+            solicitante=self.coordenador,
+            origem=OrigemDesligamento.COORDENADOR_PROJETO,
+            motivo="Teste.",
+            status=StatusSolicitacaoDesligamento.APROVADA,
+        )
+        ProcessoDesligamento.objects.create(
+            solicitacao=solicitacao,
+            termo_aluno=SimpleUploadedFile("termo-aluno.pdf", b"aluno"),
+            nome_original_termo_aluno="termo-aluno.pdf",
+            termo_final=SimpleUploadedFile("termo-final.pdf", b"final"),
+            nome_original_termo_final="termo-final.pdf",
+        )
+        VinculoBolsista.objects.filter(pk=vinculo.pk).update(status=StatusVinculo.DESLIGADO)
+        self.client.force_authenticate(self.coordenador_de_area("ensino", TipoArea.ENSINO))
+
+        resposta = self.client.get(
+            reverse("bolsistas:documentos-vinculo-area", kwargs={"pk": vinculo.pk})
         )
 
-        self.assertEqual(response.status_code, 400)
-        self.assertFalse(CancelamentoVaga.objects.exists())
+        nomes = {doc["id"]: doc["nome_original"] for doc in resposta.data["documentos"]}
+        self.assertEqual(nomes["relatorio-final"], "relatorio.pdf")
+        self.assertEqual(nomes["termo-desligamento-aluno"], "termo-aluno.pdf")
+        self.assertEqual(nomes["termo-desligamento-final"], "termo-final.pdf")
+        self.assertIn("autorizacao_dados_em", resposta.data)
+
+    def test_coordenador_consulta_atestado_do_convite_indissociavel(self):
+        self.bolsa.tipo = "INDISSOCIAVEL"
+        self.bolsa.save(update_fields=["tipo"])
+        aluno = self.aluno("estudante")
+        convite = ConviteVinculoDireto.objects.create(
+            aluno=aluno,
+            bolsa=self.bolsa,
+            coordenador_solicitante=self.coordenador,
+            status=StatusConvite.APROVADO,
+        )
+        vinculo = VinculoBolsista.objects.create(
+            bolsa=self.bolsa,
+            aluno=aluno,
+            origem=OrigemVinculo.VINCULO_DIRETO,
+            convite=convite,
+        )
+        Documento.objects.create(
+            convite=convite,
+            tipo=TipoDocumento.COMPROVANTE_MATRICULA,
+            arquivo=SimpleUploadedFile("matricula.pdf", b"matricula"),
+        )
+        self.client.force_authenticate(self.coordenador_de_area("pesquisa", TipoArea.PESQUISA))
+        resposta = self.client.get(
+            reverse("bolsistas:documentos-vinculo-area", kwargs={"pk": vinculo.pk})
+        )
+        self.assertEqual(resposta.status_code, 200)
+        self.assertIsNone(resposta.data["dados_bancarios"])
+        self.assertEqual([doc["id"] for doc in resposta.data["documentos"]], ["atestado"])
+        arquivo = self.client.get(resposta.data["documentos"][0]["arquivo"])
+        self.assertEqual(b"".join(arquivo.streaming_content), b"matricula")
 
 
 class TermoCompromissoTests(CenarioBolsista):

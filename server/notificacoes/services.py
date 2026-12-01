@@ -9,15 +9,27 @@ Uso:
 As notificações são gravadas na transação da view: se a ação falhar, nada é enviado.
 Para avisos diferentes a vários destinatários, monte todos e grave de uma vez com
 `Notificacao.enviar_todas([...])`.
+
+Coordenadores de projeto e de área também recebem cada notificação por e-mail, enviado só
+depois do commit da transação.
 """
 
+import logging
 from collections.abc import Iterable
+
+from django.conf import settings
+from django.core.mail import EmailMessage, get_connection
+from django.db import transaction
 
 from accounts.models import Usuario
 from bolsas.models import TipoBolsa
 
 from . import models
 from .models import TomNotificacao
+
+logger = logging.getLogger(__name__)
+
+PERFIS_COM_EMAIL = {Usuario.Role.COORDENADOR_PROJETO, Usuario.Role.COORDENADOR_AREA}
 
 
 class Destino:
@@ -122,7 +134,9 @@ class Notificacao:
         # A restrição única de (destinatário, chave) barra o aviso que outra execução simultânea
         # já gravou; nesse caso ele é ignorado em vez de quebrar a requisição.
         com_chave = any(registro.chave for registro in registros)
-        return models.Notificacao.objects.bulk_create(registros, ignore_conflicts=com_chave)
+        criadas = models.Notificacao.objects.bulk_create(registros, ignore_conflicts=com_chave)
+        _agendar_emails(registros)
+        return criadas
 
     def _montar(self):
         if not self._titulo or not self._mensagem:
@@ -148,6 +162,38 @@ class Notificacao:
             )
             for usuario in destinatarios
         ]
+
+
+def _agendar_emails(registros):
+    """Copia por e-mail as notificações dos coordenadores, só depois do commit da ação."""
+    mensagens = [
+        _email(registro)
+        for registro in registros
+        if registro.destinatario.role in PERFIS_COM_EMAIL and registro.destinatario.email
+    ]
+    if mensagens:
+        transaction.on_commit(lambda: _enviar_emails(mensagens))
+
+
+def _email(registro):
+    usuario = registro.destinatario
+    saudacao = f"Olá, {usuario.nome}." if usuario.nome else "Olá."
+    corpo = (
+        f"{saudacao}\n\n{registro.mensagem}\n\n"
+        f"Acesse o Sistema de Bolsistas para mais detalhes: {settings.SISTEMA_URL}\n\n"
+        "Este é um e-mail automático, não é preciso respondê-lo."
+    )
+    return EmailMessage(
+        subject=f"[Sistema de Bolsistas] {registro.titulo}", body=corpo, to=[usuario.email]
+    )
+
+
+def _enviar_emails(mensagens):
+    # A ação já foi gravada: uma falha no envio fica só no log, sem quebrar a requisição.
+    try:
+        get_connection().send_messages(mensagens)
+    except Exception:
+        logger.exception("Falha ao enviar %d e-mail(s) de notificação.", len(mensagens))
 
 
 def coordenador_do_projeto(bolsa):

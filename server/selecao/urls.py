@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    ClassificacaoGeralExcelView,
     ClassificacaoView,
     DesempateView,
     DesistenciaVagaView,
@@ -13,6 +14,11 @@ from .views import (
 app_name = "selecao"
 
 urlpatterns = [
+    path(
+        "bolsas/classificacao/exportar/",
+        ClassificacaoGeralExcelView.as_view(),
+        name="classificacao-geral-excel",
+    ),
     path(
         "bolsas/<int:bolsa_pk>/classificacao/",
         ClassificacaoView.as_view(),

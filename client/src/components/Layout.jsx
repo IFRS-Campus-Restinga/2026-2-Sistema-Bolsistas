@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { monitoramentoFetch } from '../api'
 import { Sidebar } from './Sidebar'
 import { SinoNotificacoes } from './SinoNotificacoes'
 import { TopHeader } from './TopHeader'
+import { NavegacaoContext } from './useNavegacao'
 
 /**
  * Pendências por tab da sidebar ({ id_da_tab: quantidade }). Recalcula a cada troca de
@@ -57,6 +58,16 @@ export function Layout({
   children,
 }) {
   const contadores = useContadoresMenu(active)
+  // Nível extra do breadcrumb (ex.: projeto aberto) e versão da tab: clicar na tab que já
+  // está aberta remonta a página e volta para o começo dela (ex.: de um projeto para a lista).
+  const [detalhe, setDetalhe] = useState(null)
+  const [versaoDaTab, setVersaoDaTab] = useState(0)
+  const definirDetalhe = useCallback((rotulo) => setDetalhe(rotulo), [])
+
+  function navegar(id) {
+    if (id === active) setVersaoDaTab((versao) => versao + 1)
+    onNav(id)
+  }
   const secoesComContadores = sections?.map((secao) => ({
     ...secao,
     items: secao.items.map((item) => ({ ...item, count: contadores[item.id] })),
@@ -72,7 +83,7 @@ export function Layout({
   // O destino da notificação é o id de uma tab da sidebar ou de um atalho do avatar.
   function abrirDestino(destino) {
     if (grupos.some((secao) => secao.items.some((item) => item.id === destino))) {
-      onNav(destino)
+      navegar(destino)
       return
     }
     accountItems.find((item) => item.id === destino)?.onClick()
@@ -85,7 +96,7 @@ export function Layout({
         sections={secoesComContadores}
         menuItems={menuItems}
         active={active}
-        onNav={onNav}
+        onNav={navegar}
         onLogout={onLogout}
       />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -93,6 +104,7 @@ export function Layout({
           campus={campus}
           section={secaoAtual?.title}
           page={pagina}
+          detail={detalhe}
           name={userName}
           role={role}
           initials={initials}
@@ -101,7 +113,11 @@ export function Layout({
           acoes={<SinoNotificacoes onAbrirDestino={abrirDestino} />}
         />
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1200px] px-8 py-7">{children}</div>
+          <div className="mx-auto w-full max-w-[1200px] px-8 py-7">
+            <NavegacaoContext.Provider value={{ definirDetalhe }}>
+              <Fragment key={`${active}-${versaoDaTab}`}>{children}</Fragment>
+            </NavegacaoContext.Provider>
+          </div>
         </main>
       </div>
     </div>

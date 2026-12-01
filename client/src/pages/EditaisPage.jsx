@@ -1,252 +1,133 @@
 import { useEffect, useState } from 'react'
 import { editaisFetch } from '../api'
 import {
-  AcoesCell,
   Alert,
-  Badge,
   Button,
-  DataTable,
+  Card,
+  Carregando,
+  Cronograma,
+  EmptyState,
+  FiltroSelect,
+  IconFileText,
+  IconPlus,
   PageHeader,
-  useConfirm,
-  useToast,
+  StatusPill,
 } from '../components'
-import EditalForm from './EditalForm'
-import ValoresBolsaModal from './ValoresBolsaModal'
+import { formatarData } from '../utils/dataHora'
+import { anoDoCodigo, anoPadrao, distintosDecrescentes, TODOS } from '../utils/filtros'
+import { useAuth } from '../contexts/useAuth'
+import { mensagemDeErro } from '../utils/mensagemDeErro'
+import EditalEditor from './EditalEditor'
 
+/**
+ * Editais da coordenação de área em cards com o cronograma, como no protótipo. O card abre
+ * a tela do edital; arquivado é do administrador e não aparece aqui.
+ */
 export default function EditaisPage() {
-  const [editais, setEditais] = useState([])
-  const [carregando, setCarregando] = useState(true)
+  const [editais, setEditais] = useState(null)
   const [erro, setErro] = useState('')
-  const [mostrarFormulario, setMostrarFormulario] = useState(false)
-  const [editalEdicao, setEditalEdicao] = useState(null)
-  const [processandoId, setProcessandoId] = useState(null)
-  const [editalValores, setEditalValores] = useState(null)
-  const confirmar = useConfirm()
-  const toast = useToast()
+  const [editando, setEditando] = useState(null)
+  const [versao, setVersao] = useState(0)
+  const [anoEscolhido, setAnoEscolhido] = useState(null)
+  const { me } = useAuth()
 
   useEffect(() => {
+    if (editando !== null) return undefined
     let ativo = true
 
-    async function carregarEditais() {
+    async function carregar() {
       try {
         const response = await editaisFetch()
         const dados = await response.json().catch(() => null)
-
-        if (!response.ok) {
-          throw new Error(dados?.detail || 'Não foi possível carregar os editais.')
+        if (!response.ok || !Array.isArray(dados)) {
+          throw new Error(mensagemDeErro(dados, 'Não foi possível carregar os editais.'))
         }
-
-        if (!Array.isArray(dados)) {
-          throw new Error('A API retornou uma lista de editais inválida.')
-        }
-
         if (ativo) setEditais(dados)
       } catch (error) {
         if (ativo) setErro(error.message || 'Falha ao conectar ao servidor.')
-      } finally {
-        if (ativo) setCarregando(false)
       }
     }
 
-    carregarEditais()
-
+    carregar()
     return () => {
       ativo = false
     }
-  }, [])
+  }, [editando, versao])
 
-  function atualizarLista(edital) {
-    setEditais((atuais) => {
-      const existe = atuais.some((item) => item.id === edital.id)
-
-      return existe
-        ? atuais.map((item) => (item.id === edital.id ? edital : item))
-        : [edital, ...atuais]
-    })
+  if (editando !== null) {
+    return (
+      <EditalEditor
+        editalId={editando === 'novo' ? null : editando}
+        onVoltar={() => {
+          setEditando(null)
+          setVersao((atual) => atual + 1)
+        }}
+      />
+    )
   }
 
-  // Passo 1 salvo: segue para o passo 2 (modalidades e valores de bolsa).
-  function concluirCadastro(edital) {
-    atualizarLista(edital)
-    setMostrarFormulario(false)
-    setEditalEdicao(null)
-    setEditalValores(edital)
-  }
-
-  async function abrirEdicao(edital) {
-    setProcessandoId(edital.id)
-
-    try {
-      const response = await editaisFetch(`/${edital.id}/`)
-      const dados = await response.json().catch(() => null)
-
-      if (!response.ok || !dados) {
-        throw new Error(dados?.detail || 'Não foi possível carregar o edital.')
-      }
-
-      setEditalEdicao(dados)
-      setMostrarFormulario(true)
-    } catch (error) {
-      toast({ message: error.message || 'Falha ao conectar ao servidor.', tone: 'error' })
-    } finally {
-      setProcessandoId(null)
-    }
-  }
-
-  async function alterarStatus(edital, acao) {
-    setProcessandoId(edital.id)
-
-    try {
-      const response = await editaisFetch(`/${edital.id}/${acao}/`, {
-        method: 'POST',
-      })
-      const dados = await response.json().catch(() => null)
-
-      if (!response.ok) {
-        let mensagem = dados?.detail || 'Não foi possível alterar o status.'
-
-        if (acao === 'publicar' && response.status === 400 && !dados?.detail) {
-          const mensagens = Object.values(dados || {}).flat()
-          const camposIncompletos = mensagens.some(
-            (texto) => typeof texto === 'string' && texto.includes('obrigatória')
-          )
-
-          mensagem = camposIncompletos
-            ? 'Para publicar o edital, preencha todos os campos, incluindo as datas do cronograma. Clique em Editar para completar.'
-            : 'Para publicar o edital, corrija a ordem das datas do cronograma. Clique em Editar para revisar.'
-        }
-
-        throw new Error(mensagem)
-      }
-
-      atualizarLista(dados)
-      toast({
-        message:
-          acao === 'publicar' ? 'Edital publicado com sucesso.' : 'Edital encerrado com sucesso.',
-        tone: 'success',
-      })
-    } catch (error) {
-      toast({ message: error.message || 'Falha ao conectar ao servidor.', tone: 'error' })
-    } finally {
-      setProcessandoId(null)
-    }
-  }
-
-  function confirmarStatus(edital) {
-    const publicar = edital.status === 'RASCUNHO'
-
-    confirmar({
-      title: publicar ? 'Publicar edital?' : 'Encerrar edital?',
-      message: publicar ? (
-        <>
-          O edital será publicado e passará para <Badge status="EM_VIGOR" />.
-        </>
-      ) : (
-        'Após encerrar, o edital não poderá mais ser editado.'
-      ),
-      confirmLabel: publicar ? 'Publicar' : 'Encerrar',
-      tone: publicar ? 'accent' : 'danger',
-      onConfirm: () => alterarStatus(edital, publicar ? 'publicar' : 'encerrar'),
-    })
-  }
-
-  // Arquivar é do administrador; para a coordenação de área o arquivado sai da lista.
-  const linhas = editais
-    .filter((edital) => edital.status !== 'ARQUIVADO')
-    .map((edital) => [
-      edital.nome,
-      edital.ano_codigo,
-      <Badge key={`status-${edital.id}`} status={edital.status} />,
-      <a
-        key={`documento-${edital.id}`}
-        href={edital.link_documento_oficial}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        Documento oficial
-      </a>,
-      <AcoesCell
-        key={`acoes-${edital.id}`}
-        mostrar={['RASCUNHO', 'EM_VIGOR'].includes(edital.status)}
-        ocupado={processandoId === edital.id}
-        acoes={[
-          {
-            label: 'Editar',
-            disabled: processandoId !== null || mostrarFormulario,
-            onClick: () => abrirEdicao(edital),
-          },
-          {
-            label: edital.status === 'RASCUNHO' ? 'Publicar' : 'Encerrar',
-            variant: edital.status === 'RASCUNHO' ? 'accent' : 'danger',
-            disabled: processandoId !== null || mostrarFormulario,
-            onClick: () => confirmarStatus(edital),
-          },
-        ]}
-      />,
-    ])
+  const naoArquivados = (editais ?? []).filter((edital) => edital.status !== 'ARQUIVADO')
+  const anos = distintosDecrescentes(naoArquivados.map((edital) => anoDoCodigo(edital.ano_codigo)))
+  const ano = anoEscolhido ?? anoPadrao(anos, me?.hoje)
+  const visiveis = naoArquivados.filter(
+    (edital) => ano === TODOS || anoDoCodigo(edital.ano_codigo) === ano
+  )
 
   return (
     <>
       <PageHeader
         title="Editais"
+        description="Crie, publique e acompanhe o cronograma dos editais."
         action={
-          !carregando && (
-            <Button
-              variant="accent"
-              disabled={processandoId !== null || mostrarFormulario}
-              onClick={() => {
-                setEditalEdicao(null)
-                setMostrarFormulario(true)
-              }}
-            >
-              Novo edital
-            </Button>
-          )
+          <Button variant="primary" onClick={() => setEditando('novo')}>
+            <IconPlus /> Novo edital
+          </Button>
         }
       />
-
       {erro && <Alert tone="error">{erro}</Alert>}
-
-      <DataTable
-        columns={['Nome', 'Ano-Código', 'Status', 'Documento', 'Ações']}
-        rows={linhas}
-        loading={carregando}
-        emptyMessage={erro ? 'Lista indisponível ou vazia.' : 'Nenhum edital cadastrado.'}
-      />
-
-      {editalValores && (
-        <ValoresBolsaModal
-          key={editalValores.id}
-          edital={editalValores}
-          onSalvo={() => {
-            setEditalValores(null)
-            toast({ message: 'Edital salvo com sucesso.', tone: 'success' })
-          }}
-          onFechar={(semModalidades) => {
-            setEditalValores(null)
-            toast(
-              semModalidades
-                ? {
-                    message:
-                      'Edital salvo. Defina as modalidades e valores (em Editar) antes de publicar.',
-                    tone: 'info',
-                  }
-                : { message: 'Edital salvo com sucesso.', tone: 'success' }
-            )
-          }}
-        />
+      {anos.length > 1 && (
+        <div className="mb-4 flex justify-end">
+          <FiltroSelect
+            label="Ano"
+            value={ano}
+            onChange={setAnoEscolhido}
+            opcoes={anos.map((valor) => ({ valor, rotulo: valor }))}
+            rotuloTodos="Todos os anos"
+          />
+        </div>
       )}
-
-      {mostrarFormulario && (
-        <EditalForm
-          key={editalEdicao?.id ?? 'novo'}
-          edital={editalEdicao}
-          onSalvar={concluirCadastro}
-          onCancelar={() => {
-            setMostrarFormulario(false)
-            setEditalEdicao(null)
-          }}
+      {!editais && !erro ? (
+        <Carregando texto="Carregando editais..." />
+      ) : visiveis.length === 0 ? (
+        <EmptyState
+          icon={<IconFileText />}
+          title="Nenhum edital cadastrado"
+          description="Crie o primeiro edital para os coordenadores de projeto solicitarem bolsas."
         />
+      ) : (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          {visiveis.map((edital) => (
+            <Card key={edital.id} onClick={() => setEditando(edital.id)}>
+              <div className="mb-1 flex items-start justify-between gap-3">
+                <span className="font-mono text-xs text-gray-500">{edital.ano_codigo}</span>
+                <StatusPill status={edital.status} size="sm" />
+              </div>
+              <h3 className="text-[15px] font-semibold text-gray-900">{edital.nome}</h3>
+              <div className="mt-1 text-xs text-gray-500">
+                {edital.total_bolsas} {edital.total_bolsas === 1 ? 'bolsa' : 'bolsas'} · inscrições
+                de {formatarData(edital.data_abertura_inscricoes)} a{' '}
+                {formatarData(edital.data_fechamento_inscricoes)}
+              </div>
+              <div className="mt-4">
+                <Cronograma
+                  fases={edital.cronograma.fases}
+                  atual={edital.cronograma.atual}
+                  compact
+                />
+              </div>
+            </Card>
+          ))}
+        </div>
       )}
     </>
   )

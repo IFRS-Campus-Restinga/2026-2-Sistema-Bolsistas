@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -6,10 +7,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import Usuario
-from accounts.permissions import IsAluno, IsCoordenadorProjeto
+from accounts.permissions import IsAdministrador, IsAluno, IsCoordenadorArea, IsCoordenadorProjeto
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria
 from auditoria.services import registrar_log
-from bolsas.models import Bolsa, StatusBolsa
+from bolsas.models import Bolsa, StatusBolsa, TipoBolsa
 from bolsistas.services import atualizar_status_preenchimento, vincular_por_indicacao
 from inscricoes.models import Inscricao, StatusInscricao
 from notificacoes.services import Destino, Notificacao
@@ -38,6 +39,7 @@ from .services import (
     motivo_bloqueio_indicacao,
     motivo_bloqueio_notas,
     pendencias_publicacao,
+    planilha_classificacao_geral,
     resultado_publicado,
     situacao_vagas,
 )
@@ -69,6 +71,24 @@ class _BolsaDoCoordenadorMixin:
         motivo = motivo_bloqueio_notas(bolsa)
         if motivo:
             raise ValidationError({"detail": motivo})
+
+
+class ClassificacaoGeralExcelView(APIView):
+    permission_classes = [IsAuthenticated, IsAdministrador | IsCoordenadorArea]
+
+    def get(self, request):
+        bolsas = Bolsa.objects.all()
+        if request.user.role == Usuario.Role.COORDENADOR_AREA:
+            perfil = getattr(request.user, "perfil_coordenador_area", None)
+            if perfil is None or not perfil.tipo_area:
+                raise PermissionDenied("O coordenador precisa ter uma área definida.")
+            bolsas = bolsas.filter(tipo__in=[perfil.tipo_area, TipoBolsa.INDISSOCIAVEL])
+        return FileResponse(
+            planilha_classificacao_geral(bolsas),
+            as_attachment=True,
+            filename="classificacao-geral-bolsas.xlsx",
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
 
 
 class ClassificacaoView(_BolsaDoCoordenadorMixin, APIView):

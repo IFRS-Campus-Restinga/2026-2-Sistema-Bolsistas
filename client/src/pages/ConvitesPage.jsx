@@ -1,235 +1,238 @@
 import { useEffect, useState } from 'react'
 import { vinculoDiretoFetch } from '../api'
 import {
-  AcoesCell,
   Alert,
-  Badge,
+  BolsaCard,
   Button,
-  DataTable,
+  Carregando,
   DocChips,
-  FormActions,
-  Modal,
+  EmptyState,
+  IconMail,
   PageHeader,
+  StatusPill,
   useConfirm,
   useToast,
+  Termo,
 } from '../components'
 import { documentosParaViewer } from '../utils/documentos'
+import { mensagemDeErro } from '../utils/mensagemDeErro'
 import PreencherConviteModal from './PreencherConviteModal'
 
+/**
+ * Convites de vínculo direto do aluno em cards de bolsa, como no protótipo: aceitar e
+ * enviar a documentação, recusar, e acompanhar a análise do coordenador.
+ */
 export default function ConvitesPage() {
   const confirmar = useConfirm()
   const toast = useToast()
-
-  const [convites, setConvites] = useState([])
-  const [carregando, setCarregando] = useState(true)
+  const [convites, setConvites] = useState(null)
   const [erro, setErro] = useState('')
-  const [tentativa, setTentativa] = useState(0)
-
-  const [edicaoAberta, setEdicaoAberta] = useState(null)
-  const [comprovante, setComprovante] = useState(null)
+  const [versao, setVersao] = useState(0)
+  const [preenchendo, setPreenchendo] = useState(null)
+  const [aceitando, setAceitando] = useState(null)
 
   useEffect(() => {
     let ativo = true
     async function carregar() {
-      setCarregando(true)
-      setErro('')
       try {
         const res = await vinculoDiretoFetch('/meus-convites/')
-        if (!res.ok) throw new Error('Não foi possível carregar seus convites.')
-        const dados = await res.json()
-        if (ativo) setConvites(Array.isArray(dados) ? dados : [])
+        const dados = await res.json().catch(() => null)
+        if (!res.ok || !Array.isArray(dados)) {
+          throw new Error('Não foi possível carregar seus convites.')
+        }
+        if (ativo) {
+          setConvites(dados)
+          setErro('')
+        }
       } catch (e) {
         if (ativo) setErro(e.message)
-      } finally {
-        if (ativo) setCarregando(false)
       }
     }
     carregar()
     return () => {
       ativo = false
     }
-  }, [tentativa])
+  }, [versao])
 
-  function atualizarConvite(convite) {
+  function atualizar(convite) {
     setConvites((atuais) => atuais.map((item) => (item.id === convite.id ? convite : item)))
   }
 
-  function aceitar(convite) {
-    confirmar({
-      title: 'Aceitar convite?',
-      message:
-        'Você poderá preencher a documentação em seguida, nas mesmas condições de uma inscrição normal.',
-      confirmLabel: 'Aceitar',
-      tone: 'accent',
-      onConfirm: async () => {
-        const res = await vinculoDiretoFetch(`/convites/${convite.id}/aceitar/`, { method: 'POST' })
-        const dados = await res.json().catch(() => null)
-        if (res.ok) {
-          atualizarConvite(dados)
-          toast({ message: 'Convite aceito. Preencha a documentação.', tone: 'success' })
-          setEdicaoAberta(dados)
-        } else {
-          toast({ message: dados?.detail || 'Erro ao aceitar convite.', tone: 'error' })
-        }
-      },
-    })
+  // Aceitar já abre o envio dos documentos, como no protótipo.
+  async function aceitar(convite) {
+    setAceitando(convite.id)
+    try {
+      const res = await vinculoDiretoFetch(`/convites/${convite.id}/aceitar/`, { method: 'POST' })
+      const dados = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(mensagemDeErro(dados, 'Não foi possível aceitar o convite.'))
+      atualizar(dados)
+      setPreenchendo(dados)
+    } catch (e) {
+      toast({ message: e.message, tone: 'error' })
+    } finally {
+      setAceitando(null)
+    }
   }
 
   function recusar(convite) {
     confirmar({
-      title: 'Recusar convite?',
-      message: 'Esta ação não pode ser desfeita.',
-      confirmLabel: 'Recusar Convite',
+      title: 'Recusar convite',
+      message: 'O coordenador será avisado. Esta ação não pode ser desfeita.',
+      confirmLabel: 'Recusar',
       tone: 'danger',
       onConfirm: async () => {
         const res = await vinculoDiretoFetch(`/convites/${convite.id}/recusar/`, { method: 'POST' })
         const dados = await res.json().catch(() => null)
-        if (res.ok) {
-          atualizarConvite(dados)
-          toast({ message: 'Convite recusado.', tone: 'success' })
-        } else {
-          toast({ message: dados?.detail || 'Erro ao recusar convite.', tone: 'error' })
-        }
+        if (!res.ok) throw new Error(mensagemDeErro(dados, 'Não foi possível recusar o convite.'))
+        atualizar(dados)
+        toast({ message: 'Convite recusado.', tone: 'success' })
       },
     })
   }
 
-  function acoesPorConvite(convite) {
+  function rodape(convite) {
     if (convite.status === 'PENDENTE') {
-      return [
-        { label: 'Aceitar', variant: 'accent', onClick: () => aceitar(convite) },
-        { label: 'Recusar', variant: 'danger', onClick: () => recusar(convite) },
-      ]
+      return (
+        <div className="flex justify-end gap-2">
+          <Button size="sm" disabled={aceitando !== null} onClick={() => recusar(convite)}>
+            Recusar
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            loading={aceitando === convite.id}
+            onClick={() => aceitar(convite)}
+          >
+            Aceitar e enviar documentos
+          </Button>
+        </div>
+      )
     }
     if (convite.status === 'EM_PREENCHIMENTO') {
-      return [
-        {
-          label: 'Preencher Documentação',
-          variant: 'accent',
-          onClick: () => setEdicaoAberta(convite),
-        },
-      ]
+      const reenvio = Boolean(convite.justificativa_rejeicao)
+      return (
+        <div className="flex items-center justify-between gap-2">
+          {reenvio ? <StatusPill label="Reenvio solicitado" tone="warning" size="sm" /> : <span />}
+          <Button size="sm" variant="primary" onClick={() => setPreenchendo(convite)}>
+            {reenvio ? 'Reenviar documentos' : 'Enviar documentos'}
+          </Button>
+        </div>
+      )
     }
-    if (convite.status === 'ENVIADO') {
-      return [
-        { label: 'Ver Comprovante', onClick: () => setComprovante(convite) },
-        { label: 'Editar Documentação', onClick: () => setEdicaoAberta(convite) },
-      ]
-    }
-    return [{ label: 'Ver Comprovante', onClick: () => setComprovante(convite) }]
+    return (
+      <div className="flex items-center justify-between gap-2 text-xs text-gray-500">
+        <span>
+          Respondido{' '}
+          {convite.data_resposta_aluno
+            ? new Date(convite.data_resposta_aluno).toLocaleDateString('pt-BR')
+            : '—'}
+        </span>
+        <span className="flex items-center gap-2">
+          {convite.status === 'ENVIADO' && (
+            <Button size="sm" variant="ghost" onClick={() => setPreenchendo(convite)}>
+              Editar documentos
+            </Button>
+          )}
+          <StatusPill
+            status={convite.status}
+            label={convite.status === 'ENVIADO' ? 'Em análise' : undefined}
+            size="sm"
+          />
+        </span>
+      </div>
+    )
   }
-
-  const linhas = convites.map((convite) => [
-    convite.projeto_titulo,
-    convite.edital_link_documento_oficial ? (
-      <a
-        key="edital"
-        href={convite.edital_link_documento_oficial}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        {convite.edital_nome}
-      </a>
-    ) : (
-      convite.edital_nome
-    ),
-    convite.bolsa_tipo_display,
-    <Badge key="status" status={convite.status} />,
-    <AcoesCell key="acoes" acoes={acoesPorConvite(convite)} />,
-  ])
 
   return (
     <>
-      <PageHeader title="Convites de Vínculo Direto" />
-      {erro && (
-        <Alert tone="error">
-          {erro}{' '}
-          <Button size="sm" variant="outline" onClick={() => setTentativa((n) => n + 1)}>
-            Tentar novamente
-          </Button>
-        </Alert>
+      <PageHeader
+        title="Convites"
+        description={
+          <>
+            Coordenadores podem convidar você diretamente para uma bolsa, sem processo seletivo (
+            <Termo id="vinculoDireto">vínculo direto</Termo>).
+          </>
+        }
+      />
+      {erro && <Alert tone="error">{erro}</Alert>}
+      {!convites && !erro ? (
+        <Carregando texto="Carregando seus convites..." />
+      ) : convites?.length === 0 ? (
+        <EmptyState
+          icon={<IconMail />}
+          title="Nenhum convite por enquanto"
+          description="Quando um coordenador convidar você, o convite aparece aqui e no sino de notificações."
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {(convites ?? []).map((convite) => (
+            <BolsaCard
+              key={convite.id}
+              bolsa={convite.bolsa_resumo}
+              showProjeto
+              meta={
+                <span className="text-xs text-gray-500">
+                  de {convite.bolsa_resumo.coordenador_nome}
+                </span>
+              }
+              footer={rodape(convite)}
+            >
+              <DetalhesDoConvite convite={convite} />
+            </BolsaCard>
+          ))}
+        </div>
       )}
 
-      <DataTable
-        columns={['Projeto', 'Edital', 'Tipo', 'Status', 'Ações']}
-        rows={linhas}
-        loading={carregando}
-        emptyMessage="Você não recebeu nenhum convite de vínculo direto."
-      />
-
-      {edicaoAberta && (
+      {preenchendo && (
         <PreencherConviteModal
-          convite={edicaoAberta}
-          onFechar={() => setEdicaoAberta(null)}
+          convite={preenchendo}
+          onFechar={() => {
+            setPreenchendo(null)
+            setVersao((n) => n + 1)
+          }}
           onAtualizado={(convite) => {
-            atualizarConvite(convite)
-            setEdicaoAberta(convite)
+            atualizar(convite)
+            setPreenchendo(convite)
           }}
           onEnviado={(convite) => {
-            atualizarConvite(convite)
-            setEdicaoAberta(null)
+            atualizar(convite)
+            setPreenchendo(null)
           }}
         />
-      )}
-
-      {comprovante && (
-        <ComprovanteConviteModal convite={comprovante} onFechar={() => setComprovante(null)} />
       )}
     </>
   )
 }
 
-function ComprovanteConviteModal({ convite, onFechar }) {
+/** Dentro do card: o destaque do rejeitado ou do reenvio pedido e os documentos com a
+ * decisão (e o motivo do recusado). */
+function DetalhesDoConvite({ convite }) {
+  const docs = documentosParaViewer(convite.documentos)
+  const decididos = docs.some((doc) => doc.decision && doc.decision !== 'PENDENTE')
+  const rejeitado = convite.status === 'REJEITADO'
+  const reenvio = convite.status === 'EM_PREENCHIMENTO' && Boolean(convite.justificativa_rejeicao)
+  if (!decididos && !rejeitado && !reenvio) return null
   return (
-    <Modal title={`Comprovante ${convite.projeto_titulo}`} onClose={onFechar} width={500}>
-      <p>
-        <strong>Edital:</strong>{' '}
-        {convite.edital_link_documento_oficial ? (
-          <a href={convite.edital_link_documento_oficial} target="_blank" rel="noopener noreferrer">
-            {convite.edital_nome}
-          </a>
-        ) : (
-          convite.edital_nome
-        )}
-      </p>
-      <p>
-        <strong>Status:</strong> <Badge status={convite.status} />
-      </p>
-      <p>
-        <strong>Enviada em:</strong>{' '}
-        {convite.data_envio_documentos
-          ? new Date(convite.data_envio_documentos).toLocaleString('pt-BR')
-          : '—'}
-      </p>
-
-      {convite.status === 'REJEITADO' && convite.justificativa_rejeicao && (
-        <Alert tone="error">Motivo da rejeição: {convite.justificativa_rejeicao}</Alert>
+    <div className="flex flex-col gap-2 border-t border-gray-100 pt-3">
+      {rejeitado && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2">
+          <div className="text-[13px] font-semibold text-red-700">
+            Convite rejeitado pelo coordenador
+          </div>
+          {convite.justificativa_rejeicao && (
+            <p className="mt-0.5 text-[13px] text-red-700">{convite.justificativa_rejeicao}</p>
+          )}
+        </div>
       )}
-      {convite.data_decisao && (
-        <p>Decisão registrada em {new Date(convite.data_decisao).toLocaleString('pt-BR')}.</p>
+      {reenvio && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+          <div className="text-[13px] font-semibold text-amber-800">
+            Você precisa reenviar documentos
+          </div>
+          <p className="mt-0.5 text-[13px] text-amber-800">{convite.justificativa_rejeicao}</p>
+        </div>
       )}
-
-      <p className="mt-4 mb-2 font-semibold">Documentos enviados:</p>
-      {convite.documentos.length ? (
-        <DocChips docs={documentosParaViewer(convite.documentos)} />
-      ) : (
-        <p>Nenhum documento enviado.</p>
-      )}
-
-      {convite.link_lattes && (
-        <p>
-          <strong>Lattes:</strong>{' '}
-          <a href={convite.link_lattes} target="_blank" rel="noopener noreferrer">
-            {convite.link_lattes}
-          </a>
-        </p>
-      )}
-
-      <FormActions>
-        <Button variant="danger" onClick={onFechar}>
-          Fechar
-        </Button>
-      </FormActions>
-    </Modal>
+      {decididos && <DocChips docs={docs} />}
+    </div>
   )
 }
