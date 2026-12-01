@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { dadosBancariosFetch } from '../api'
 import {
   Alert,
+  AutorizacaoDados,
   Button,
   Card,
   Carregando,
@@ -48,6 +49,7 @@ export default function IdentificacaoPage() {
   const [erros, setErros] = useState({})
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
+  const [aceite, setAceite] = useState(false)
 
   useEffect(() => {
     let ativo = true
@@ -89,6 +91,7 @@ export default function IdentificacaoPage() {
       curso: form.curso,
       periodo: form.periodo === '' ? null : Number(form.periodo),
       nome_responsavel_legal: menor ? form.nome_responsavel_legal : '',
+      autoriza_uso_dados: aceite,
     }
     if (form.data_nascimento) corpo.data_nascimento = form.data_nascimento
     try {
@@ -178,8 +181,20 @@ export default function IdentificacaoPage() {
                     maxLength: 150,
                   })}
 
+                <AutorizacaoDados
+                  autorizadoEm={dados.autorizacao_dados_em}
+                  texto={dados.texto_autorizacao_dados}
+                  aceite={aceite}
+                  onChange={setAceite}
+                  disabled={salvando}
+                />
                 <div className="flex justify-end">
-                  <Button type="submit" variant="primary" loading={salvando}>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    loading={salvando}
+                    disabled={!dados.autorizacao_dados_em && !aceite}
+                  >
                     Salvar
                   </Button>
                 </div>

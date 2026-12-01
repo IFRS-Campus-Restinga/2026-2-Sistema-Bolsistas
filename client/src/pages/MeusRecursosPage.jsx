@@ -54,6 +54,7 @@ function RecursoEnviado({ recurso, aberto, onAlternar, onComprovante, onEditar }
             {recurso.bolsa_modalidade} · {recurso.bolsa_carga_horaria_semanal}h ·{' '}
             <span className="font-mono">{recurso.protocolo}</span> · enviado{' '}
             {formatarDataHora(recurso.criado_em)}
+            {recurso.editado_em && ` · editado ${formatarDataHora(recurso.editado_em)}`}
           </span>
         </span>
         <span className="flex shrink-0 items-center gap-2">
@@ -74,6 +75,15 @@ function RecursoEnviado({ recurso, aberto, onAlternar, onComprovante, onEditar }
                 meta: formatarDataHora(recurso.criado_em),
                 body: recurso.justificativa,
               },
+              ...(recurso.editado_em
+                ? [
+                    {
+                      id: 'editado',
+                      title: 'Recurso editado por você',
+                      meta: formatarDataHora(recurso.editado_em),
+                    },
+                  ]
+                : []),
               ...(recurso.julgado_em
                 ? [
                     {

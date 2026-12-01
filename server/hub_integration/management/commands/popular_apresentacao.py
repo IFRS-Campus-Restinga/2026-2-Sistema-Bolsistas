@@ -259,6 +259,10 @@ class Command(BaseCommand):
                 save=False,
             )
             dados.save()
+            # Quem já cadastrou a conta autorizou o uso dos dados.
+            Aluno.objects.filter(usuario=self.u[slug]).update(
+                autorizacao_dados_em=self.momento(-30)
+            )
 
         self.admin = self.u["admin"]
         self.area = {

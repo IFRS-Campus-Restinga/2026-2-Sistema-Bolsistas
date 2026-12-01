@@ -28,6 +28,7 @@ from notificacoes.services import (
 from vinculo_direto.models import ConviteVinculoDireto, StatusConvite
 
 from .comprovantes import pdf_do_comprovante_desligamento, protocolo_do_desligamento
+from .encerramento import processo_do_vinculo
 from .models import (
     OrigemDesligamento,
     OrigemVinculo,
@@ -215,6 +216,7 @@ class DocumentosVinculoDaAreaView(APIView):
                     if banco
                     else None
                 ),
+                "autorizacao_dados_em": perfil.autorizacao_dados_em if perfil else None,
                 "documentos": documentos,
             },
             headers=headers,
@@ -242,6 +244,27 @@ class DocumentosVinculoDaAreaView(APIView):
             )
         if banco:
             arquivos["comprovante-bancario"] = ("Comprovante bancário", banco.comprovante, "")
+
+        # Encerramento (#575): relatório final e termos de desligamento.
+        relatorio = relatorio_do_vinculo(vinculo)
+        if relatorio:
+            arquivos["relatorio-final"] = (
+                "Relatório final",
+                relatorio.arquivo,
+                relatorio.nome_original,
+            )
+        processo = processo_do_vinculo(vinculo)
+        if processo:
+            arquivos["termo-desligamento-aluno"] = (
+                "Termo de desligamento assinado pelo aluno",
+                processo.termo_aluno,
+                processo.nome_original_termo_aluno,
+            )
+            arquivos["termo-desligamento-final"] = (
+                "Termo de desligamento final",
+                processo.termo_final,
+                processo.nome_original_termo_final,
+            )
 
         origem = (
             {"inscricao_id": vinculo.indicacao.inscricao_id}

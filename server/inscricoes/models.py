@@ -176,6 +176,8 @@ class Recurso(models.Model):
         max_length=15, choices=StatusRecurso.choices, default=StatusRecurso.PENDENTE
     )
     criado_em = models.DateTimeField(auto_now_add=True)
+    # Última edição pelo aluno (#578); o histórico de cada edição fica na auditoria.
+    editado_em = models.DateTimeField(null=True, blank=True)
     julgado_em = models.DateTimeField(null=True, blank=True)
     justificativa_julgamento = models.TextField(blank=True, default="")
     responsavel_julgamento = models.ForeignKey(

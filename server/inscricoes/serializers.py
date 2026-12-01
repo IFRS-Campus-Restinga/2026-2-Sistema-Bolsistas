@@ -451,6 +451,7 @@ class RecursoSerializer(serializers.ModelSerializer):
             "status",
             "pode_editar",
             "criado_em",
+            "editado_em",
             "julgado_em",
             "justificativa_julgamento",
             "anexos",

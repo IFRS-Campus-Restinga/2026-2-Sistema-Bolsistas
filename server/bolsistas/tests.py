@@ -38,7 +38,9 @@ from .models import (
     CancelamentoVaga,
     DestinoVaga,
     DocumentoCancelamento,
+    OrigemDesligamento,
     OrigemVinculo,
+    ProcessoDesligamento,
     RelatorioFinal,
     SituacaoRelatorio,
     SolicitacaoDesligamento,
@@ -1794,6 +1796,43 @@ class DocumentosVinculoDaAreaTests(CenarioBolsista):
         self.assertEqual(self.client.get(documentos["identidade"]).status_code, 404)
         self.client.force_authenticate(vinculo.aluno)
         self.assertEqual(self.client.get(detalhe).status_code, 403)
+
+    def test_documentos_incluem_relatorio_final_e_termos_de_desligamento(self):
+        vinculo = self.vinculo()
+        RelatorioFinal.objects.create(
+            vinculo=vinculo,
+            solicitado_por=self.coordenador,
+            situacao=SituacaoRelatorio.AGUARDANDO_AVALIACAO,
+            arquivo=SimpleUploadedFile("relatorio.pdf", b"relatorio"),
+            nome_original="relatorio.pdf",
+            enviado_em=timezone.now(),
+        )
+        solicitacao = SolicitacaoDesligamento.objects.create(
+            vinculo=vinculo,
+            solicitante=self.coordenador,
+            origem=OrigemDesligamento.COORDENADOR_PROJETO,
+            motivo="Teste.",
+            status=StatusSolicitacaoDesligamento.APROVADA,
+        )
+        ProcessoDesligamento.objects.create(
+            solicitacao=solicitacao,
+            termo_aluno=SimpleUploadedFile("termo-aluno.pdf", b"aluno"),
+            nome_original_termo_aluno="termo-aluno.pdf",
+            termo_final=SimpleUploadedFile("termo-final.pdf", b"final"),
+            nome_original_termo_final="termo-final.pdf",
+        )
+        VinculoBolsista.objects.filter(pk=vinculo.pk).update(status=StatusVinculo.DESLIGADO)
+        self.client.force_authenticate(self.coordenador_de_area("ensino", TipoArea.ENSINO))
+
+        resposta = self.client.get(
+            reverse("bolsistas:documentos-vinculo-area", kwargs={"pk": vinculo.pk})
+        )
+
+        nomes = {doc["id"]: doc["nome_original"] for doc in resposta.data["documentos"]}
+        self.assertEqual(nomes["relatorio-final"], "relatorio.pdf")
+        self.assertEqual(nomes["termo-desligamento-aluno"], "termo-aluno.pdf")
+        self.assertEqual(nomes["termo-desligamento-final"], "termo-final.pdf")
+        self.assertIn("autorizacao_dados_em", resposta.data)
 
     def test_coordenador_consulta_atestado_do_convite_indissociavel(self):
         self.bolsa.tipo = "INDISSOCIAVEL"

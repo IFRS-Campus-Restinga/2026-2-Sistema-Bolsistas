@@ -16,6 +16,7 @@ import {
   StatusPill,
   TextInput,
 } from '../components'
+import { formatarData } from '../utils/dataHora'
 import { documentosParaViewer } from '../utils/documentos'
 import { TODOS } from '../utils/filtros'
 import { mensagemDeErro } from '../utils/mensagemDeErro'
@@ -79,6 +80,11 @@ function DocumentosBolsistaDrawer({ vinculo, onFechar }) {
               ) : (
                 <p className="text-sm text-gray-500">Dados bancários ainda não cadastrados.</p>
               )}
+              <p className="mt-3 text-xs text-gray-500">
+                {dados.autorizacao_dados_em
+                  ? `Uso dos dados autorizado pelo aluno em ${formatarData(dados.autorizacao_dados_em)}, para o pagamento e os relatórios.`
+                  : 'O aluno ainda não autorizou o uso dos dados; a autorização é pedida no próximo salvamento do cadastro.'}
+              </p>
             </section>
             <section>
               <SectionTitle title="Documentos do vínculo" />

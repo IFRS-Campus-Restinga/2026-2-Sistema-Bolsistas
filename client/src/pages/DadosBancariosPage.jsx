@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { dadosBancariosFetch } from '../api'
 import {
+  AutorizacaoDados,
   Alert,
   Button,
   Card,
@@ -36,6 +37,8 @@ export default function DadosBancariosPage({ onNav }) {
   const [identificacaoCompleta, setIdentificacaoCompleta] = useState(true)
   const [carregando, setCarregando] = useState(true)
   const [salvando, setSalvando] = useState(false)
+  const [autorizacao, setAutorizacao] = useState({ em: null, texto: '' })
+  const [aceite, setAceite] = useState(false)
   const [erro, setErro] = useState('')
   const [sucesso, setSucesso] = useState('')
   const [removido, setRemovido] = useState(false)
@@ -65,6 +68,7 @@ export default function DadosBancariosPage({ onNav }) {
         })
         setComprovanteUrl(dados.comprovante_url)
         setCadastroExistente(Boolean(dados.id))
+        setAutorizacao({ em: dados.autorizacao_dados_em, texto: dados.texto_autorizacao_dados })
         setIdentificacaoCompleta(Boolean(identificacao?.identificacao_completa))
       } catch (error) {
         if (ativo) setErro(error.message)
@@ -104,6 +108,7 @@ export default function DadosBancariosPage({ onNav }) {
       body.append('agencia', form.agencia)
       body.append('conta', form.conta)
       if (comprovante) body.append('comprovante', comprovante)
+      body.append('autoriza_uso_dados', aceite ? 'true' : 'false')
 
       const response = await dadosBancariosFetch('/', { method: 'PUT', body })
       const dados = await response.json().catch(() => ({}))
@@ -117,6 +122,7 @@ export default function DadosBancariosPage({ onNav }) {
       setRemovido(false)
       setComprovanteUrl(dados.comprovante_url)
       setCadastroExistente(true)
+      setAutorizacao({ em: dados.autorizacao_dados_em, texto: dados.texto_autorizacao_dados })
       setSucesso(`Dados bancários ${cadastroExistente ? 'atualizados' : 'salvos'} com sucesso.`)
     } catch (error) {
       setErro(error.message)
@@ -224,8 +230,20 @@ export default function DadosBancariosPage({ onNav }) {
                   onPreview={nomeDoArquivo ? visualizarComprovante : undefined}
                 />
               </FormField>
+              <AutorizacaoDados
+                autorizadoEm={autorizacao.em}
+                texto={autorizacao.texto}
+                aceite={aceite}
+                onChange={setAceite}
+                disabled={salvando}
+              />
               <div className="flex justify-end">
-                <Button type="submit" variant="primary" loading={salvando}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  loading={salvando}
+                  disabled={!autorizacao.em && !aceite}
+                >
                   {cadastroExistente ? 'Salvar alterações' : 'Salvar'}
                 </Button>
               </div>

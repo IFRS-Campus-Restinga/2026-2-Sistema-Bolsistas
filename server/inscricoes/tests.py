@@ -667,6 +667,19 @@ class RecursosTests(APITestCase):
             {preservado.nome_original, "novo.pdf"},
         )
         self.assertFalse(removido.arquivo.storage.exists(removido.arquivo.name))
+        # A edição fica marcada, na auditoria e no comprovante, e o coordenador é avisado.
+        recurso.refresh_from_db()
+        self.assertIsNotNone(recurso.editado_em)
+        self.assertIsNotNone(resposta.data["editado_em"])
+        log = LogAuditoria.objects.filter(descricao__contains="editado pelo aluno").get()
+        self.assertIn("argumentos alterados", log.descricao)
+        self.assertIn("novo.pdf", log.descricao)
+        self.assertIn(removido.nome_original, log.descricao)
+        self.assertTrue(
+            Notificacao.objects.filter(titulo="Recurso de homologação editado").exists()
+        )
+        rotulos = [linha["rotulo"] for linha in resposta.data["comprovante"]["linhas"]]
+        self.assertIn("Editado em", rotulos)
 
     def test_aluno_nao_edita_recurso_fora_do_prazo(self):
         self.enviar()

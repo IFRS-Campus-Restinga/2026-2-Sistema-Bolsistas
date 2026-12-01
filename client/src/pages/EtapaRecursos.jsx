@@ -74,6 +74,12 @@ export default function EtapaRecursos({ recursos, onMudou }) {
               <div className="text-sm font-medium text-gray-900">{recurso.aluno_nome}</div>
               <div className="text-xs text-gray-500">
                 Interposto {formatarDataHora(recurso.criado_em)}
+                {recurso.editado_em && (
+                  <span className="font-medium text-amber-700">
+                    {' '}
+                    · editado pelo aluno {formatarDataHora(recurso.editado_em)}
+                  </span>
+                )}
               </div>
             </div>
             {/* Expirado: o prazo do aluno acabou, mas o recurso ainda aguarda julgamento. */}

@@ -53,6 +53,8 @@ class Aluno(models.Model):
     )
     data_nascimento = models.DateField(null=True, blank=True)
     nome_responsavel_legal = models.CharField(max_length=150, blank=True, default="")
+    # Aceite do uso dos dados pessoais e bancários (accounts/autorizacao.py).
+    autorizacao_dados_em = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return self.usuario.nome
