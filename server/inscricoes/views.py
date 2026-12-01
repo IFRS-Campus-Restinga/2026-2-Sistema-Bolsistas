@@ -40,6 +40,7 @@ from .serializers import (
     CandidatoSerializer,
     DecisaoDocumentoSerializer,
     DocumentoSerializer,
+    EdicaoRecursoSerializer,
     EnvioRecursoSerializer,
     IndeferimentoSerializer,
     InscricaoAdministradorSerializer,
@@ -483,6 +484,14 @@ def resposta_recursos(inscricao, request):
     }
 
 
+def salvar_anexos_recurso(recurso, anexos, arquivos_salvos):
+    for arquivo in anexos:
+        anexo = AnexoRecurso(recurso=recurso, nome_original=arquivo.name)
+        anexo.arquivo.save(arquivo.name, arquivo, save=False)
+        arquivos_salvos.append((anexo.arquivo.storage, anexo.arquivo.name))
+        anexo.save()
+
+
 class RecursosInscricaoView(APIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
@@ -524,11 +533,7 @@ class RecursosInscricaoView(APIView):
                     justificativa=serializer.validated_data["justificativa"],
                     motivo_contestado=inscricao.justificativa_indeferimento,
                 )
-                for arquivo in serializer.validated_data["anexos"]:
-                    anexo = AnexoRecurso(recurso=recurso, nome_original=arquivo.name)
-                    anexo.arquivo.save(arquivo.name, arquivo, save=False)
-                    arquivos_salvos.append((anexo.arquivo.storage, anexo.arquivo.name))
-                    anexo.save()
+                salvar_anexos_recurso(recurso, serializer.validated_data["anexos"], arquivos_salvos)
                 bolsa = inscricao.bolsa
                 Notificacao.para(coordenador_do_projeto(bolsa)).aviso().titulo(
                     "Novo recurso de homologação"
@@ -546,6 +551,51 @@ class RecursosInscricaoView(APIView):
                 raise ValidationError(
                     {"detail": "Já existe um recurso pendente para esta inscrição e etapa."}
                 ) from exc
+            raise
+
+
+class EditarRecursoView(APIView):
+    permission_classes = [IsAuthenticated, IsAluno]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def patch(self, request, pk):
+        arquivos_salvos = []
+        try:
+            with transaction.atomic():
+                referencia = get_object_or_404(Recurso, pk=pk, inscricao__aluno=request.user)
+                inscricao = get_object_or_404(
+                    Inscricao.objects.select_for_update(),
+                    pk=referencia.inscricao_id,
+                    aluno=request.user,
+                )
+                recurso = get_object_or_404(
+                    Recurso.objects.select_for_update(), pk=pk, inscricao=inscricao
+                )
+                if not recurso.pode_editar():
+                    raise ValidationError(
+                        {
+                            "detail": "O recurso só pode ser editado dentro do prazo e antes do julgamento."
+                        }
+                    )
+                dados = request.data
+                if hasattr(dados, "getlist"):
+                    dados = {
+                        "justificativa": dados.get("justificativa"),
+                        "anexos": request.FILES.getlist("anexos"),
+                        "remover_anexos": dados.getlist("remover_anexos"),
+                    }
+                serializer = EdicaoRecursoSerializer(recurso, data=dados)
+                serializer.is_valid(raise_exception=True)
+                dados = serializer.validated_data
+                recurso.justificativa = dados["justificativa"]
+                recurso.save(update_fields=["justificativa"])
+                recurso.anexos.filter(pk__in=dados["remover_anexos"]).delete()
+                salvar_anexos_recurso(recurso, dados["anexos"], arquivos_salvos)
+                resultado = RecursoSerializer(recurso, context={"request": request}).data
+            return Response(resultado)
+        except Exception:
+            for storage, nome in arquivos_salvos:
+                storage.delete(nome)
             raise
 
 

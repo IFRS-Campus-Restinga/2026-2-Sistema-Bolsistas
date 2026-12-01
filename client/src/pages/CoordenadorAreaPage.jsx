@@ -8,7 +8,9 @@ import {
   IconEdital,
   IconFlag,
   IconInbox,
+  IconUsers,
 } from '../components'
+import BolsistasAreaPage from './BolsistasAreaPage'
 import EditaisPage from './EditaisPage'
 import InicioAreaPage from './InicioAreaPage'
 import SolicitacoesBolsaPage from './SolicitacoesBolsaPage'
@@ -29,6 +31,7 @@ const secoes = [
   {
     title: 'Acompanhamento',
     items: [
+      { id: 'bolsistas', label: 'Bolsistas', icon: <IconUsers /> },
       { id: 'frequencias', label: 'Frequências', icon: <IconCalendarCheck /> },
       { id: 'pendencias', label: 'Pendências', icon: <IconAlertTriangle /> },
       { id: 'movimentacoes', label: 'Movimentações', icon: <IconArrowLeftRight /> },
@@ -64,6 +67,7 @@ export default function CoordenadorAreaPage({ me, initials, onVoltarHub }) {
 
       {active === 'solicitacoes' && <SolicitacoesBolsaPage />}
       {active === 'finalizacao' && <FinalizacaoBolsasPage />}
+      {active === 'bolsistas' && <BolsistasAreaPage />}
       {active === 'movimentacoes' && <MovimentacoesBolsistasPage />}
       {active === 'frequencias' && <SituacaoFrequenciasPage />}
       {active === 'pendencias' && <PendenciasAreaPage />}

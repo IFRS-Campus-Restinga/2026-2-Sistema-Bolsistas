@@ -35,7 +35,7 @@ from bolsistas.regras import (
     bolsas_vencidas,
     relatorio_do_vinculo,
 )
-from bolsistas.services import atualizar_status_preenchimento
+from bolsistas.services import atualizar_status_preenchimento, vinculos_da_area
 from editais.models import Edital
 from notificacoes.services import (
     Destino,
@@ -82,7 +82,6 @@ from .services import (
     planilha_da_area,
     planilha_de_acompanhamento,
     solicitacoes_abertas_indexadas,
-    vinculos_da_area,
 )
 
 

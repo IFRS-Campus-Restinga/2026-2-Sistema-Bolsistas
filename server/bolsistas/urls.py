@@ -11,6 +11,7 @@ from .views import (
     ConfirmarDesligamentoView,
     DadosTermoAlunoView,
     DesligamentosRecentesAreaView,
+    DocumentosVinculoDaAreaView,
     LembreteTermoView,
     MeusPedidosDesligamentoView,
     MeusVinculosView,
@@ -27,6 +28,7 @@ from .views import (
     TermoAssinadoDownloadView,
     TermoAssinadoView,
     TermoDownloadView,
+    VinculosDaAreaView,
     VinculosDiretosAreaView,
 )
 from .views_encerramento import (
@@ -77,6 +79,17 @@ urlpatterns = [
         name="documento-cancelamento",
     ),
     path("area/cancelamentos/", CancelamentosDaAreaView.as_view(), name="cancelamentos-area"),
+    path("area/vinculos/", VinculosDaAreaView.as_view(), name="vinculos-area"),
+    path(
+        "area/vinculos/<int:pk>/documentos/",
+        DocumentosVinculoDaAreaView.as_view(),
+        name="documentos-vinculo-area",
+    ),
+    path(
+        "area/vinculos/<int:pk>/documentos/<str:tipo>/arquivo/",
+        DocumentosVinculoDaAreaView.as_view(),
+        name="documento-vinculo-area",
+    ),
     path(
         "area/cancelamentos/<int:pk>/avaliar/",
         AvaliarCancelamentoView.as_view(),

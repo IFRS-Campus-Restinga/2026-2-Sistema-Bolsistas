@@ -15,10 +15,14 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from posixpath import normpath
+
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from django.http import Http404
 from django.urls import include, path, re_path
+from django.views.static import serve
 
 from server.views.index_view import index_view
 
@@ -40,10 +44,18 @@ urlpatterns = [
     path("api/notificacoes/", include("notificacoes.urls")),
 ]
 
-# Em dev o Django serve os uploads; precisa vir ANTES do catch-all do React,
+
+def _midia_local(request, path, document_root):
+    pasta = normpath("/" + path.replace("\\", "/")).split("/")[1]
+    if pasta in {"convites", "dados_bancarios", "inscricoes", "termos_compromisso"}:
+        raise Http404
+    return serve(request, path, document_root=document_root)
+
+
+# Em dev o Django serve os uploads públicos; precisa vir ANTES do catch-all do React,
 # senão /media/... cai no index_view e o arquivo nunca é entregue.
 if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    urlpatterns += static(settings.MEDIA_URL, view=_midia_local, document_root=settings.MEDIA_ROOT)
 
 ## A rota que entrega o React deve permanecer por último.
 urlpatterns += [re_path(r"^(?!api/).*$", index_view)]

@@ -21,6 +21,7 @@ export { SinoNotificacoes } from './SinoNotificacoes'
 
 // Button (#178)
 export { Button } from './Button'
+export { ExportarClassificacaoButton } from './ExportarClassificacaoButton'
 
 // Carregamento
 export { Spinner } from './Spinner'

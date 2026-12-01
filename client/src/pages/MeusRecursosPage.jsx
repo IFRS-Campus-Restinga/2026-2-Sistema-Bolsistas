@@ -37,7 +37,7 @@ const situacao = (status) =>
   status === 'DEFERIDO' || status === 'INDEFERIDO' ? status : 'EM_ANALISE'
 
 /** Recurso enviado em accordion: o cabeçalho resume, o corpo tem a linha do tempo. */
-function RecursoEnviado({ recurso, aberto, onAlternar, onComprovante }) {
+function RecursoEnviado({ recurso, aberto, onAlternar, onComprovante, onEditar }) {
   return (
     <Card padded={false}>
       <button
@@ -93,7 +93,12 @@ function RecursoEnviado({ recurso, aberto, onAlternar, onComprovante }) {
                   ]),
             ]}
           />
-          <div className="mt-3 flex justify-end">
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            {recurso.pode_editar && (
+              <Button size="sm" onClick={onEditar}>
+                Editar recurso
+              </Button>
+            )}
             <Button size="sm" onClick={onComprovante}>
               <IconFileText size={14} /> Comprovante
             </Button>
@@ -114,6 +119,7 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
   const [erro, setErro] = useState('')
   const [versao, setVersao] = useState(0)
   const [abrindo, setAbrindo] = useState(inscricaoInicial)
+  const [editando, setEditando] = useState(null)
   const [comprovante, setComprovante] = useState(null)
   const [bolsa, setBolsa] = useState('todos')
   const [abertos, setAbertos] = useState({})
@@ -171,6 +177,7 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
 
   function fecharFormulario() {
     setAbrindo(null)
+    setEditando(null)
     onConsumido?.()
   }
 
@@ -251,6 +258,7 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
                     setAbertos((atual) => ({ ...atual, [recurso.id]: aberto }))
                   }
                   onComprovante={() => setComprovante(recurso)}
+                  onEditar={() => setEditando(recurso)}
                 />
               ))}
             </div>
@@ -258,9 +266,10 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
         </>
       )}
 
-      {inscricaoAberta && (
-        <InterporRecursoModal
+      {(inscricaoAberta || editando) && (
+        <FormularioRecursoModal
           inscricao={inscricaoAberta}
+          recurso={editando}
           onFechar={fecharFormulario}
           onEnviado={() => {
             fecharFormulario()
@@ -275,12 +284,15 @@ export default function MeusRecursosPage({ inscricaoInicial = null, onConsumido 
   )
 }
 
-function InterporRecursoModal({ inscricao, onFechar, onEnviado }) {
+function FormularioRecursoModal({ inscricao, recurso, onFechar, onEnviado }) {
   const toast = useToast()
-  const [texto, setTexto] = useState('')
+  const [texto, setTexto] = useState(recurso?.justificativa ?? '')
+  const [removidos, setRemovidos] = useState([])
   const [anexos, setAnexos] = useState([])
   const [enviando, setEnviando] = useState(false)
   const [erro, setErro] = useState('')
+  const existentes = (recurso?.anexos ?? []).filter((anexo) => !removidos.includes(anexo.id))
+  const acao = recurso ? 'Salvar alterações' : 'Enviar recurso'
 
   function trocarAnexo(indice, arquivo) {
     setAnexos((atuais) =>
@@ -297,10 +309,21 @@ function InterporRecursoModal({ inscricao, onFechar, onEnviado }) {
       const body = new FormData()
       body.append('justificativa', texto)
       anexos.forEach((arquivo) => body.append('anexos', arquivo))
-      const res = await inscricoesFetch(`/${inscricao.id}/recursos/`, { method: 'POST', body })
+      removidos.forEach((id) => body.append('remover_anexos', id))
+      const res = recurso
+        ? await inscricoesFetch(`/recursos/${recurso.id}/`, { method: 'PATCH', body })
+        : await inscricoesFetch(`/${inscricao.id}/recursos/`, { method: 'POST', body })
       const dados = await res.json().catch(() => null)
-      if (!res.ok) throw new Error(mensagemDeErro(dados, 'Não foi possível enviar o recurso.'))
-      toast({ message: 'Recurso enviado para análise.', tone: 'success' })
+      if (!res.ok) {
+        const mensagem = recurso
+          ? 'Não foi possível editar o recurso.'
+          : 'Não foi possível enviar o recurso.'
+        throw new Error(mensagemDeErro(dados, mensagem))
+      }
+      toast({
+        message: recurso ? 'Recurso atualizado.' : 'Recurso enviado para análise.',
+        tone: 'success',
+      })
       onEnviado()
     } catch (e) {
       setErro(e.message)
@@ -311,14 +334,14 @@ function InterporRecursoModal({ inscricao, onFechar, onEnviado }) {
 
   return (
     <Modal
-      title="Interpor recurso"
+      title={recurso ? 'Editar recurso' : 'Interpor recurso'}
       description="Explique por que a decisão deve ser revista. Anexe documentos que comprovem."
       width={520}
       onClose={onFechar}
     >
       {erro && <Alert tone="error">{erro}</Alert>}
       <Alert tone="error" title="Motivo do indeferimento">
-        {inscricao.justificativa_indeferimento}
+        {recurso ? recurso.motivo_contestado : inscricao.justificativa_indeferimento}
       </Alert>
       <FormField
         label="Seus argumentos"
@@ -334,6 +357,14 @@ function InterporRecursoModal({ inscricao, onFechar, onEnviado }) {
       </FormField>
       <FormField label={`Anexos (opcional, até ${MAX_ANEXOS})`}>
         <div className="flex flex-col gap-2">
+          {existentes.map((anexo) => (
+            <FileField
+              key={anexo.id}
+              value={anexo.nome_original}
+              disabled={enviando}
+              onChange={() => setRemovidos((atuais) => [...atuais, anexo.id])}
+            />
+          ))}
           {anexos.map((arquivo, indice) => (
             <FileField
               key={`${arquivo.name}-${indice}`}
@@ -342,7 +373,7 @@ function InterporRecursoModal({ inscricao, onFechar, onEnviado }) {
               onChange={(novo) => trocarAnexo(indice, novo)}
             />
           ))}
-          {anexos.length < MAX_ANEXOS && (
+          {existentes.length + anexos.length < MAX_ANEXOS && (
             <FileField
               key={`novo-${anexos.length}`}
               value=""
@@ -362,7 +393,7 @@ function InterporRecursoModal({ inscricao, onFechar, onEnviado }) {
           loading={enviando}
           onClick={enviar}
         >
-          Enviar recurso
+          {acao}
         </Button>
       </FormActions>
     </Modal>

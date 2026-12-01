@@ -347,6 +347,21 @@ class EnvioRecursoSerializer(serializers.Serializer):
         return [validar_upload(anexo, EXTENSOES_DOCUMENTO) for anexo in anexos]
 
 
+class EdicaoRecursoSerializer(EnvioRecursoSerializer):
+    remover_anexos = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), required=False, default=list
+    )
+
+    def validate(self, attrs):
+        existentes = set(self.instance.anexos.values_list("pk", flat=True))
+        remover = set(attrs["remover_anexos"])
+        if remover - existentes:
+            raise serializers.ValidationError({"remover_anexos": "Há anexos inválidos."})
+        if len(existentes - remover) + len(attrs["anexos"]) > MAX_ANEXOS_RECURSO:
+            raise serializers.ValidationError({"anexos": "São permitidos até cinco anexos."})
+        return attrs
+
+
 class JulgamentoRecursoSerializer(serializers.Serializer):
     decisao = serializers.ChoiceField(choices=[StatusRecurso.DEFERIDO, StatusRecurso.INDEFERIDO])
     justificativa = serializers.CharField(
@@ -377,6 +392,7 @@ class AnexoRecursoSerializer(serializers.ModelSerializer):
 
 class RecursoSerializer(serializers.ModelSerializer):
     status = serializers.SerializerMethodField()
+    pode_editar = serializers.SerializerMethodField()
     inscricao = serializers.IntegerField(source="inscricao_id", read_only=True)
     projeto_titulo = serializers.CharField(source="inscricao.bolsa.projeto.titulo", read_only=True)
     edital_nome = serializers.CharField(source="inscricao.bolsa.edital.nome", read_only=True)
@@ -401,6 +417,12 @@ class RecursoSerializer(serializers.ModelSerializer):
         ):
             return "EXPIRADO"
         return recurso.status
+
+    def get_pode_editar(self, recurso):
+        request = self.context.get("request")
+        return bool(
+            request and request.user.pk == recurso.inscricao.aluno_id and recurso.pode_editar()
+        )
 
     def get_aluno_nome(self, recurso):
         aluno = recurso.inscricao.aluno
@@ -427,6 +449,7 @@ class RecursoSerializer(serializers.ModelSerializer):
             "justificativa",
             "motivo_contestado",
             "status",
+            "pode_editar",
             "criado_em",
             "julgado_em",
             "justificativa_julgamento",

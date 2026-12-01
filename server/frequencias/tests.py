@@ -370,7 +370,7 @@ class VisaoDaAreaTests(CenarioFrequencia):
         dados = self.lista(meses_atras(3))
         self.assertEqual([edital["id"] for edital in dados["editais"]], [self.edital.id])
         self.assertEqual(dados["bolsistas"][0]["situacao"], "AGUARDANDO_AREA")
-        self.assertEqual(self.lista(meses_atras(1))["bolsistas"][0]["situacao"], "ATRASADA")
+        self.assertEqual(self.lista(meses_atras(2))["bolsistas"][0]["situacao"], "ATRASADA")
         self.assertEqual(self.lista(meses_atras(0))["bolsistas"][0]["situacao"], "NO_PRAZO")
 
     def test_exporta_o_extrato_em_excel(self):

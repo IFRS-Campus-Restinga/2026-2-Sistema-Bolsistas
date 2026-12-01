@@ -1,8 +1,13 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
+from io import BytesIO
 
 from django.utils import timezone
+from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
 
 from bolsas.models import StatusBolsa
 from bolsistas.services import (
@@ -155,6 +160,171 @@ def _marcar_empates(classificados, desempates):
         for candidato in grupo:
             candidato.empate = True
             candidato.empate_pendente = pendente
+
+
+def _aba_classificacao(aba, cabecalhos, larguras):
+    aba.append(cabecalhos)
+    aba.freeze_panes = "A2"
+    for indice, (celula, largura) in enumerate(zip(aba[1], larguras, strict=True), start=1):
+        celula.font = Font(bold=True)
+        aba.column_dimensions[get_column_letter(indice)].width = largura
+    return aba
+
+
+def _linha_classificacao(aba, valores):
+    # Nomes, justificativas e outros textos devem ser células de texto, mesmo se começarem com "=".
+    aba.append(
+        [
+            ILLEGAL_CHARACTERS_RE.sub("", valor) if isinstance(valor, str) else valor
+            for valor in valores
+        ]
+    )
+    for celula in aba[aba.max_row]:
+        if isinstance(celula.value, str):
+            celula.data_type = "s"
+
+
+def _homologacoes(inscricao, recursos, prazo_encerrado):
+    if inscricao.status not in (StatusInscricao.HOMOLOGADA, StatusInscricao.INDEFERIDA):
+        return None, None
+    atual = inscricao.get_status_display()
+    preliminar = StatusInscricao.INDEFERIDA.label if recursos else atual
+    tem_recurso_pendente = any(recurso.status == StatusRecurso.PENDENTE for recurso in recursos)
+    return preliminar, atual if prazo_encerrado and not tem_recurso_pendente else None
+
+
+def planilha_classificacao_geral(bolsas):
+    planilha = Workbook()
+    geral = planilha.active
+    geral.title = "Classificação"
+    _aba_classificacao(
+        geral,
+        [
+            "Edital",
+            "Bolsa",
+            "Projeto",
+            "Tipo",
+            "Modalidade",
+            "Inscrição",
+            "Candidato",
+            "Situação da inscrição",
+            "Homologação preliminar",
+            "Homologação final",
+            "Nota final",
+            "Posição preliminar",
+            "Resultado preliminar da seleção",
+        ],
+        [15, 10, 42, 20, 15, 12, 34, 23, 26, 22, 13, 20, 36],
+    )
+    notas = _aba_classificacao(
+        planilha.create_sheet("Notas"),
+        ["Bolsa", "Inscrição", "Candidato", "Etapa", "Peso", "Nota"],
+        [10, 12, 34, 40, 12, 12],
+    )
+    recursos = _aba_classificacao(
+        planilha.create_sheet("Recursos"),
+        [
+            "Bolsa",
+            "Inscrição",
+            "Candidato",
+            "Recurso",
+            "Etapa",
+            "Situação",
+            "Motivo contestado",
+            "Justificativa",
+            "Justificativa do julgamento",
+        ],
+        [10, 12, 34, 12, 20, 16, 45, 50, 50],
+    )
+    bolsas = (
+        bolsas.exclude(status__in=[StatusBolsa.SOLICITADA, StatusBolsa.REJEITADA])
+        .select_related("edital", "projeto")
+        .prefetch_related("etapas")
+        .order_by("-edital__ano_codigo", "projeto__titulo", "pk")
+    )
+    for bolsa in bolsas:
+        classificacao = classificar(bolsa)
+        candidatos = {item.inscricao.pk: item for item in classificacao.candidatos}
+        inscricoes = {
+            item.pk: item
+            for item in bolsa.inscricoes.filter(data_envio__isnull=False)
+            .select_related("aluno")
+            .prefetch_related("recursos", "notas_etapas__etapa")
+            .order_by("aluno__nome", "pk")
+        }
+        identificacao = (
+            bolsa.edital.ano_codigo,
+            bolsa.pk,
+            bolsa.projeto.titulo,
+            bolsa.get_tipo_display(),
+            bolsa.get_modalidade_display(),
+        )
+        if not inscricoes:
+            _linha_classificacao(geral, identificacao)
+        ordem = dict.fromkeys([*candidatos.keys(), *inscricoes.keys()])
+        prazo_encerrado = bolsa.edital.recursos_homologacao_encerrados()
+        for pk in ordem:
+            inscricao = inscricoes.get(pk)
+            if inscricao is None:
+                continue
+            candidato = candidatos.get(pk)
+            nome = nome_aluno(inscricao.aluno)
+            recursos_inscricao = list(inscricao.recursos.all())
+            preliminar, final = _homologacoes(inscricao, recursos_inscricao, prazo_encerrado)
+            situacao = None
+            if candidato and candidato.situacao:
+                situacao = (
+                    "Desempate pendente"
+                    if candidato.empate_pendente
+                    else SituacaoClassificacao(candidato.situacao).label
+                )
+            _linha_classificacao(
+                geral,
+                (
+                    *identificacao,
+                    pk,
+                    nome,
+                    inscricao.get_status_display(),
+                    preliminar,
+                    final,
+                    candidato.nota_final if candidato else None,
+                    candidato.posicao if candidato and not candidato.empate_pendente else None,
+                    situacao,
+                ),
+            )
+            for nota in inscricao.notas_etapas.all():
+                _linha_classificacao(
+                    notas,
+                    (
+                        bolsa.pk,
+                        pk,
+                        nome,
+                        nota.etapa.nome,
+                        classificacao.pesos.get(nota.etapa_id),
+                        nota.nota,
+                    ),
+                )
+            for recurso in recursos_inscricao:
+                _linha_classificacao(
+                    recursos,
+                    (
+                        bolsa.pk,
+                        pk,
+                        nome,
+                        recurso.pk,
+                        recurso.get_etapa_display(),
+                        recurso.get_status_display(),
+                        recurso.motivo_contestado,
+                        recurso.justificativa,
+                        recurso.justificativa_julgamento,
+                    ),
+                )
+    for aba in planilha:
+        aba.auto_filter.ref = aba.dimensions
+    arquivo = BytesIO()
+    planilha.save(arquivo)
+    arquivo.seek(0)
+    return arquivo
 
 
 def pendencias_publicacao(bolsa, classificacao):
