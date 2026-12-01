@@ -20,6 +20,7 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path, re_path
 
+from armazenamento.views import media_view
 from server.views.index_view import index_view
 
 urlpatterns = [
@@ -40,9 +41,14 @@ urlpatterns = [
     path("api/notificacoes/", include("notificacoes.urls")),
 ]
 
-# Em dev o Django serve os uploads; precisa vir ANTES do catch-all do React,
+# As rotas de /media/ precisam vir ANTES do catch-all do React,
 # senão /media/... cai no index_view e o arquivo nunca é entregue.
-if settings.DEBUG:
+if settings.ARMAZENAMENTO_DRIVE:
+    # Com o Drive não há arquivo em disco: a view busca no storage (só a ementa é pública).
+    # O Django prefixa MEDIA_URL com "/" em tempo de execução; a rota não pode começar com ela.
+    urlpatterns += [path(f"{settings.MEDIA_URL.lstrip('/')}<path:caminho>", media_view)]
+elif settings.DEBUG:
+    # Em dev, sem Drive, o Django serve os uploads direto de MEDIA_ROOT.
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 
 ## A rota que entrega o React deve permanecer por último.

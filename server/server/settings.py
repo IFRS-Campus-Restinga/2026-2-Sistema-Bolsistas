@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
+import sys
 from pathlib import Path
 
 import environ
@@ -64,6 +65,7 @@ INSTALLED_APPS = [
     "bolsistas",
     "frequencias",
     "notificacoes",
+    "armazenamento",
 ]
 
 MIDDLEWARE = [
@@ -183,6 +185,58 @@ STATIC_URL = "assets/"
 # Uploads (documentos de inscrição, ementa das bolsas)
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / env("MEDIA_DIR", default="media")
+
+# Google Drive da conta do sistema (ver armazenamento/drive.py). Com as credenciais
+# no .env os uploads vão para o Drive; sem elas, para MEDIA_ROOT. Os testes usam sempre o disco.
+GOOGLE_CLIENT_ID = env("GOOGLE_CLIENT_ID", default="")
+GOOGLE_CLIENT_SECRET = env("GOOGLE_CLIENT_SECRET", default="")
+GOOGLE_REFRESH_TOKEN = env("GOOGLE_REFRESH_TOKEN", default="")
+GOOGLE_DRIVE_PASTA_RAIZ = env("GOOGLE_DRIVE_PASTA_RAIZ", default="")
+
+RODANDO_TESTES = len(sys.argv) > 1 and sys.argv[1] == "test"
+ARMAZENAMENTO_DRIVE = (
+    env.bool("ARMAZENAMENTO_DRIVE", default=bool(GOOGLE_REFRESH_TOKEN)) and not RODANDO_TESTES
+)
+if ARMAZENAMENTO_DRIVE and not all(
+    [GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, GOOGLE_DRIVE_PASTA_RAIZ]
+):
+    raise ImproperlyConfigured(
+        "Armazenamento no Drive ativo: defina GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, "
+        "GOOGLE_REFRESH_TOKEN e GOOGLE_DRIVE_PASTA_RAIZ no .env."
+    )
+
+STORAGES = {
+    "default": {
+        "BACKEND": (
+            "armazenamento.drive.GoogleDriveStorage"
+            if ARMAZENAMENTO_DRIVE
+            else "django.core.files.storage.FileSystemStorage"
+        ),
+    },
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+}
+
+# E-mail (Gmail SMTP com senha de app). Sem EMAIL_HOST_USER, os e-mails só aparecem no terminal.
+EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
+EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
+EMAIL_BACKEND = env(
+    "EMAIL_BACKEND",
+    default=(
+        "django.core.mail.backends.smtp.EmailBackend"
+        if EMAIL_HOST_USER
+        else "django.core.mail.backends.console.EmailBackend"
+    ),
+)
+EMAIL_HOST = env("EMAIL_HOST", default="smtp.gmail.com")
+EMAIL_PORT = env.int("EMAIL_PORT", default=587)
+EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=True)
+EMAIL_TIMEOUT = 15
+DEFAULT_FROM_EMAIL = env(
+    "DEFAULT_FROM_EMAIL",
+    default=f"Sistema de Bolsistas <{EMAIL_HOST_USER or 'nao-responda@localhost'}>",
+)
+# Link do sistema colocado no fim dos e-mails de notificação.
+SISTEMA_URL = env("SISTEMA_URL", default=HUB_SYSTEM_URL)
 
 STATICFILES_DIRS = [
     BASE_DIR.parent / "client" / "dist" / "assets",
