@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from bolsas.models import STATUS_BOLSA_FINALIZADOS, StatusBolsa
+from bolsas.models import STATUS_BOLSA_FINALIZADOS, StatusBolsa, TipoBolsa
 from notificacoes.services import Destino, Notificacao, coordenadores_da_bolsa
 
 from .encerramento import abrir_processo, vagas_reservadas
@@ -24,6 +24,19 @@ def vinculos_vigentes():
     bolsa encerrada fica de fora aqui."""
     return VinculoBolsista.objects.filter(status=StatusVinculo.ATIVO).exclude(
         bolsa__status=StatusBolsa.ENCERRADA
+    )
+
+
+def vinculos_da_area(usuario):
+    perfil = getattr(usuario, "perfil_coordenador_area", None)
+    if perfil is None or not perfil.tipo_area:
+        return VinculoBolsista.objects.none()
+    return VinculoBolsista.objects.filter(
+        bolsa__tipo__in=[perfil.tipo_area, TipoBolsa.INDISSOCIAVEL]
+    ).select_related(
+        "aluno",
+        "bolsa__edital",
+        "bolsa__projeto__coordenador_projeto__usuario",
     )
 
 

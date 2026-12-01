@@ -17,9 +17,17 @@ from accounts.models import Aluno, CoordenadorArea, CoordenadorProjeto, TipoArea
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria, LogAuditoria
 from bolsas.models import Bolsa, StatusBolsa
 from bolsistas.services import alunos_com_vinculo_ativo, tem_vinculo_ativo
+from dados_bancarios.models import DadosBancarios
 from editais.models import Edital
 from frequencias.tests import CenarioFrequencia
-from inscricoes.models import Inscricao, Recurso, StatusInscricao, StatusRecurso
+from inscricoes.models import (
+    Documento,
+    Inscricao,
+    Recurso,
+    StatusInscricao,
+    StatusRecurso,
+    TipoDocumento,
+)
 from notificacoes.models import Notificacao
 from notificacoes.services import Destino
 from projetos.models import Projeto
@@ -30,7 +38,9 @@ from .models import (
     CancelamentoVaga,
     DestinoVaga,
     DocumentoCancelamento,
+    OrigemDesligamento,
     OrigemVinculo,
+    ProcessoDesligamento,
     RelatorioFinal,
     SituacaoRelatorio,
     SolicitacaoDesligamento,
@@ -1731,6 +1741,129 @@ class DesligamentoECancelamentoTests(CenarioBolsista):
         vinculo = self.client.get(reverse("bolsistas:meus-vinculos")).data[0]
 
         self.assertTrue(vinculo["pode_enviar_relatorio"], vinculo["motivo_bloqueio"])
+
+
+class DocumentosVinculoDaAreaTests(CenarioBolsista):
+    def test_coordenador_consulta_documentos_e_dados_bancarios_do_vinculo(self):
+        vinculo = self.vinculo()
+        perfil = Aluno.objects.create(usuario=vinculo.aluno)
+        DadosBancarios.objects.create(
+            aluno=perfil,
+            banco="Banco teste",
+            agencia="1234",
+            conta="5678",
+            comprovante=SimpleUploadedFile("banco.pdf", b"banco"),
+        )
+        TermoCompromisso.objects.create(
+            vinculo=vinculo,
+            tipo=TipoTermo.MAIOR,
+            data_nascimento=date(2000, 1, 1),
+            gerado_por=self.coordenador,
+            arquivo_gerado=SimpleUploadedFile("termo.docx", b"termo"),
+            arquivo_assinado=SimpleUploadedFile("assinado.pdf", b"assinado"),
+        )
+        for tipo in (TipoDocumento.IDENTIDADE, TipoDocumento.COMPROVANTE_MATRICULA):
+            Documento.objects.create(
+                inscricao=vinculo.indicacao.inscricao,
+                tipo=tipo,
+                nome_original="documento.pdf",
+                arquivo=SimpleUploadedFile("documento.pdf", tipo.encode()),
+            )
+        area = self.coordenador_de_area("ensino", TipoArea.ENSINO)
+        detalhe = reverse("bolsistas:documentos-vinculo-area", kwargs={"pk": vinculo.pk})
+        self.client.force_authenticate(area)
+        lista = self.client.get(reverse("bolsistas:vinculos-area"))
+        self.assertEqual([item["id"] for item in lista.data], [vinculo.pk])
+        self.assertEqual(lista.data[0]["projeto_id"], self.bolsa.projeto_id)
+        self.assertEqual(lista.data[0]["edital_id"], self.edital.pk)
+        self.assertNotIn("dados_bancarios", lista.data[0])
+        resposta = self.client.get(detalhe)
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.data["dados_bancarios"]["conta"], "5678")
+        documentos = {doc["id"]: doc["arquivo"] for doc in resposta.data["documentos"]}
+        self.assertEqual(
+            set(documentos),
+            {"termo-gerado", "termo-final", "comprovante-bancario", "identidade", "atestado"},
+        )
+        arquivo = self.client.get(documentos["identidade"])
+        self.assertEqual(arquivo.status_code, 200)
+        self.assertEqual(b"".join(arquivo.streaming_content), b"IDENTIDADE")
+
+        outra_area = self.coordenador_de_area("pesquisa", TipoArea.PESQUISA)
+        self.client.force_authenticate(outra_area)
+        self.assertEqual(self.client.get(reverse("bolsistas:vinculos-area")).data, [])
+        self.assertEqual(self.client.get(detalhe).status_code, 404)
+        self.assertEqual(self.client.get(documentos["identidade"]).status_code, 404)
+        self.client.force_authenticate(vinculo.aluno)
+        self.assertEqual(self.client.get(detalhe).status_code, 403)
+
+    def test_documentos_incluem_relatorio_final_e_termos_de_desligamento(self):
+        vinculo = self.vinculo()
+        RelatorioFinal.objects.create(
+            vinculo=vinculo,
+            solicitado_por=self.coordenador,
+            situacao=SituacaoRelatorio.AGUARDANDO_AVALIACAO,
+            arquivo=SimpleUploadedFile("relatorio.pdf", b"relatorio"),
+            nome_original="relatorio.pdf",
+            enviado_em=timezone.now(),
+        )
+        solicitacao = SolicitacaoDesligamento.objects.create(
+            vinculo=vinculo,
+            solicitante=self.coordenador,
+            origem=OrigemDesligamento.COORDENADOR_PROJETO,
+            motivo="Teste.",
+            status=StatusSolicitacaoDesligamento.APROVADA,
+        )
+        ProcessoDesligamento.objects.create(
+            solicitacao=solicitacao,
+            termo_aluno=SimpleUploadedFile("termo-aluno.pdf", b"aluno"),
+            nome_original_termo_aluno="termo-aluno.pdf",
+            termo_final=SimpleUploadedFile("termo-final.pdf", b"final"),
+            nome_original_termo_final="termo-final.pdf",
+        )
+        VinculoBolsista.objects.filter(pk=vinculo.pk).update(status=StatusVinculo.DESLIGADO)
+        self.client.force_authenticate(self.coordenador_de_area("ensino", TipoArea.ENSINO))
+
+        resposta = self.client.get(
+            reverse("bolsistas:documentos-vinculo-area", kwargs={"pk": vinculo.pk})
+        )
+
+        nomes = {doc["id"]: doc["nome_original"] for doc in resposta.data["documentos"]}
+        self.assertEqual(nomes["relatorio-final"], "relatorio.pdf")
+        self.assertEqual(nomes["termo-desligamento-aluno"], "termo-aluno.pdf")
+        self.assertEqual(nomes["termo-desligamento-final"], "termo-final.pdf")
+        self.assertIn("autorizacao_dados_em", resposta.data)
+
+    def test_coordenador_consulta_atestado_do_convite_indissociavel(self):
+        self.bolsa.tipo = "INDISSOCIAVEL"
+        self.bolsa.save(update_fields=["tipo"])
+        aluno = self.aluno("estudante")
+        convite = ConviteVinculoDireto.objects.create(
+            aluno=aluno,
+            bolsa=self.bolsa,
+            coordenador_solicitante=self.coordenador,
+            status=StatusConvite.APROVADO,
+        )
+        vinculo = VinculoBolsista.objects.create(
+            bolsa=self.bolsa,
+            aluno=aluno,
+            origem=OrigemVinculo.VINCULO_DIRETO,
+            convite=convite,
+        )
+        Documento.objects.create(
+            convite=convite,
+            tipo=TipoDocumento.COMPROVANTE_MATRICULA,
+            arquivo=SimpleUploadedFile("matricula.pdf", b"matricula"),
+        )
+        self.client.force_authenticate(self.coordenador_de_area("pesquisa", TipoArea.PESQUISA))
+        resposta = self.client.get(
+            reverse("bolsistas:documentos-vinculo-area", kwargs={"pk": vinculo.pk})
+        )
+        self.assertEqual(resposta.status_code, 200)
+        self.assertIsNone(resposta.data["dados_bancarios"])
+        self.assertEqual([doc["id"] for doc in resposta.data["documentos"]], ["atestado"])
+        arquivo = self.client.get(resposta.data["documentos"][0]["arquivo"])
+        self.assertEqual(b"".join(arquivo.streaming_content), b"matricula")
 
 
 class TermoCompromissoTests(CenarioBolsista):

@@ -65,27 +65,34 @@ def _coordenador_projeto(usuario):
     }
 
 
-def _coordenador_area(usuario):
+def contadores_da_area(usuario, bolsas=None):
     tipos = [usuario.perfil_coordenador_area.tipo_area, TipoBolsa.INDISSOCIAVEL]
+    if bolsas is None:
+        bolsas = Bolsa.objects.all()
     da_area = {"vinculo__bolsa__coordenador_area__usuario": usuario}
     desligamentos = SolicitacaoDesligamento.objects.filter(
-        status=StatusSolicitacaoDesligamento.APROVADA, ciencia_area_em__isnull=True, **da_area
+        status=StatusSolicitacaoDesligamento.APROVADA,
+        ciencia_area_em__isnull=True,
+        vinculo__bolsa__in=bolsas,
+        **da_area,
     )
     # Documentos de cancelamento aguardando a avaliação da área (#575).
     cancelamentos = DocumentoCancelamento.objects.filter(
         status=StatusCancelamento.PENDENTE,
         processo__solicitacao__vinculo__bolsa__coordenador_area__usuario=usuario,
+        processo__solicitacao__vinculo__bolsa__in=bolsas,
     )
     return {
-        "solicitacoes": Bolsa.objects.filter(tipo__in=tipos, status=StatusBolsa.SOLICITADA).count(),
+        "solicitacoes": bolsas.filter(tipo__in=tipos, status=StatusBolsa.SOLICITADA).count(),
         "movimentacoes": desligamentos.count()
         + cancelamentos.count()
         + ConviteVinculoDireto.objects.filter(
             status=StatusConvite.APROVADO,
             ciencia_area_em__isnull=True,
             bolsa__coordenador_area__usuario=usuario,
+            bolsa__in=bolsas,
         ).count(),
-        "finalizacao": Bolsa.objects.filter(
+        "finalizacao": bolsas.filter(
             tipo__in=tipos,
             status=StatusBolsa.ENCERRADA,
             finalizada_em__isnull=False,
@@ -97,7 +104,7 @@ def _coordenador_area(usuario):
 CONTADORES_POR_PERFIL = {
     Usuario.Role.ALUNO: _aluno,
     Usuario.Role.COORDENADOR_PROJETO: _coordenador_projeto,
-    Usuario.Role.COORDENADOR_AREA: _coordenador_area,
+    Usuario.Role.COORDENADOR_AREA: contadores_da_area,
 }
 
 

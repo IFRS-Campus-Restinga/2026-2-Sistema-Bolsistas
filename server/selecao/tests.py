@@ -1,16 +1,18 @@
 from datetime import timedelta
 from decimal import Decimal
+from io import BytesIO
 
 from django.urls import reverse
 from django.utils import timezone
+from openpyxl import load_workbook
 from rest_framework.test import APITestCase
 
-from accounts.models import Aluno, CoordenadorProjeto, Usuario
+from accounts.models import Aluno, CoordenadorArea, CoordenadorProjeto, TipoArea, Usuario
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria, LogAuditoria
-from bolsas.models import Bolsa, EtapaAvaliacao, StatusBolsa
+from bolsas.models import Bolsa, EtapaAvaliacao, StatusBolsa, TipoBolsa
 from bolsistas.models import OrigemVinculo, StatusVinculo, VinculoBolsista
 from editais.models import Edital
-from inscricoes.models import Inscricao, StatusInscricao
+from inscricoes.models import Inscricao, Recurso, StatusInscricao, StatusRecurso
 from notificacoes.models import Notificacao
 from projetos.models import Projeto
 from vinculo_direto.models import ConviteVinculoDireto, StatusConvite
@@ -109,6 +111,69 @@ class SelecaoBaseTests(APITestCase):
         resposta = self.client.get(self.url("classificacao"))
         self.assertEqual(resposta.status_code, 200, resposta.data)
         return {c["inscricao"]: c for c in resposta.data["candidatos"]}, resposta.data
+
+
+class ClassificacaoGeralExcelTests(SelecaoBaseTests):
+    def test_exporta_classificacao_notas_e_recursos(self):
+        candidato = self.candidato("candidato")
+        self.candidato("rascunho", status=StatusInscricao.RASCUNHO, data_envio=None)
+        self.assertEqual(self.lancar(candidato, "8.00", "9.00").status_code, 200)
+        Recurso.objects.create(
+            inscricao=candidato, status=StatusRecurso.DEFERIDO, justificativa="=1+1"
+        )
+        pendente = self.candidato("pendente", status=StatusInscricao.INDEFERIDA)
+        Recurso.objects.create(inscricao=pendente, justificativa="Em análise")
+        admin = self.usuario("admin", Usuario.Role.ADMINISTRADOR)
+        self.client.force_authenticate(admin)
+
+        resposta = self.client.get(reverse("selecao:classificacao-geral-excel"))
+        self.assertEqual(resposta.status_code, 200)
+        self.assertIn("classificacao-geral-bolsas.xlsx", resposta["Content-Disposition"])
+        with BytesIO(b"".join(resposta.streaming_content)) as arquivo:
+            planilha = load_workbook(arquivo)
+        self.assertEqual(planilha.sheetnames, ["Classificação", "Notas", "Recursos"])
+        linhas = list(planilha["Classificação"].values)
+        self.assertEqual(len(linhas), 3)
+        self.assertEqual(linhas[1][5], candidato.pk)
+        self.assertEqual(linhas[1][8:], ("Indeferida", "Homologada", 8.4, 1, "Titular"))
+        self.assertEqual(linhas[2][5], pendente.pk)
+        self.assertIsNone(linhas[2][9])
+        self.assertEqual([linha[-1] for linha in list(planilha["Notas"].values)[1:]], [8, 9])
+        recurso = planilha["Recursos"]["H2"]
+        self.assertEqual((recurso.value, recurso.data_type), ("=1+1", "s"))
+
+    def test_coordenador_area_exporta_sua_area_e_bolsas_indissociaveis(self):
+        pesquisa = self.candidato("pesquisa")
+        self.assertEqual(self.lancar(pesquisa, "8.00", "9.00").status_code, 200)
+        Recurso.objects.create(inscricao=pesquisa, justificativa="Recurso da pesquisa")
+        outras = {}
+        for tipo in (TipoBolsa.ENSINO, TipoBolsa.INDISSOCIAVEL):
+            bolsa = Bolsa.objects.create(
+                projeto=self.bolsa.projeto,
+                edital=self.edital,
+                tipo=tipo,
+                modalidade=self.bolsa.modalidade,
+                carga_horaria_semanal=12,
+                valor_mensal=525,
+                status=StatusBolsa.ABERTA,
+            )
+            outras[tipo] = bolsa.pk
+        coordenador = self.usuario("coordenador-area", Usuario.Role.COORDENADOR_AREA)
+        CoordenadorArea.objects.create(usuario=coordenador, tipo_area=TipoArea.ENSINO)
+        self.client.force_authenticate(coordenador)
+
+        resposta = self.client.get(reverse("selecao:classificacao-geral-excel"))
+        self.assertEqual(resposta.status_code, 200)
+        with BytesIO(b"".join(resposta.streaming_content)) as arquivo:
+            planilha = load_workbook(arquivo)
+        dados = list(planilha["Classificação"].values)[1:]
+        self.assertEqual({linha[1] for linha in dados}, set(outras.values()))
+        self.assertEqual(planilha["Notas"].max_row, 1)
+        self.assertEqual(planilha["Recursos"].max_row, 1)
+
+    def test_exportacao_geral_bloqueia_coordenador_de_projeto(self):
+        resposta = self.client.get(reverse("selecao:classificacao-geral-excel"))
+        self.assertEqual(resposta.status_code, 403)
 
 
 class LancamentoNotasTests(SelecaoBaseTests):

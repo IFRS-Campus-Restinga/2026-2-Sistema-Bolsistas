@@ -31,7 +31,7 @@ from inscricoes.models import Inscricao, Recurso, StatusInscricao, StatusRecurso
 from projetos.models import Projeto
 from vinculo_direto.models import ConviteVinculoDireto, StatusConvite
 
-from .contadores import STATUS_BOLSA_EM_SELECAO, contadores_do_menu
+from .contadores import STATUS_BOLSA_EM_SELECAO, contadores_da_area, contadores_do_menu
 
 STATUS_BOLSA_EM_ANDAMENTO = [StatusBolsa.ABERTA, StatusBolsa.EM_SELECAO, StatusBolsa.PREENCHIDA]
 STATUS_POR_SITUACAO = [StatusBolsa.SOLICITADA, *STATUS_BOLSA_EM_ANDAMENTO]
@@ -58,16 +58,21 @@ def proximos_prazos(editais, hoje):
     return prazos[:MAX_PRAZOS]
 
 
-def painel_da_area(usuario, hoje=None):
+def painel_da_area(usuario, hoje=None, editais=None):
     hoje = hoje or timezone.localdate()
     tipos = [usuario.perfil_coordenador_area.tipo_area, TipoBolsa.INDISSOCIAVEL]
     bolsas = Bolsa.objects.filter(tipo__in=tipos)
+    if editais is not None:
+        bolsas = bolsas.filter(edital__in=editais)
+    recorte_bolsas = bolsas if editais is not None else None
     por_status = dict(
         bolsas.values_list("status").annotate(total=Count("id")).values_list("status", "total")
     )
-    vinculos_ativos = vinculos_vigentes().filter(bolsa__tipo__in=tipos)
+    vinculos_ativos = vinculos_vigentes().filter(bolsa__in=bolsas)
     editais_em_vigor = Edital.objects.filter(status=Edital.Status.EM_VIGOR)
-    contadores = contadores_do_menu(usuario)
+    if editais is not None:
+        editais_em_vigor = editais_em_vigor.filter(pk__in=editais)
+    contadores = contadores_da_area(usuario, bolsas=recorte_bolsas)
 
     return {
         "editais_em_vigor": editais_em_vigor.count(),
@@ -81,7 +86,8 @@ def painel_da_area(usuario, hoje=None):
             "solicitacoes": contadores["solicitacoes"],
             "movimentacoes": contadores["movimentacoes"],
             "frequencias_em_atraso": sum(
-                len(grupo["frequencias"]) for grupo in pendencias_da_area(usuario, hoje)
+                len(grupo["frequencias"])
+                for grupo in pendencias_da_area(usuario, hoje, bolsas=recorte_bolsas)
             ),
             "finalizacoes": contadores["finalizacao"],
             "vigencias_encerradas": _vigencias_encerradas(bolsas, hoje).count(),
@@ -188,18 +194,20 @@ def painel_do_coordenador_projeto(usuario, hoje=None):
     }
 
 
-def painel_do_admin(hoje=None):
+def painel_do_admin(hoje=None, editais=None, bolsas=None):
     """Indicadores e "requer atenção" do início do administrador, no sistema todo; somam-se
     ao funil, às pendências e à atividade recente do painel já existente."""
     hoje = hoje or timezone.localdate()
-    editais = Edital.objects.values_list("status").annotate(total=Count("id"))
+    if editais is None:
+        editais = Edital.objects.all()
+    if bolsas is None:
+        bolsas = Bolsa.objects.all()
+    editais = editais.values_list("status").annotate(total=Count("id"))
     editais_por_status = dict(editais.values_list("status", "total"))
     bolsas_por_status = dict(
-        Bolsa.objects.values_list("status")
-        .annotate(total=Count("id"))
-        .values_list("status", "total")
+        bolsas.values_list("status").annotate(total=Count("id")).values_list("status", "total")
     )
-    vinculos_ativos = vinculos_vigentes()
+    vinculos_ativos = vinculos_vigentes().filter(bolsa__in=bolsas)
     usuarios = Usuario.objects.exclude(is_superuser=True)
 
     return {
@@ -213,7 +221,7 @@ def painel_do_admin(hoje=None):
         "usuarios_ativos": usuarios.filter(is_active=True).count(),
         "usuarios_inativos": usuarios.filter(is_active=False).count(),
         "desligamentos_pendentes": SolicitacaoDesligamento.objects.filter(
-            status=StatusSolicitacaoDesligamento.PENDENTE
+            status=StatusSolicitacaoDesligamento.PENDENTE, vinculo__bolsa__in=bolsas
         ).count(),
         "frequencias_sem_lancamento": len(
             _frequencias_do_mes_anterior(vinculos_ativos, hoje)["bolsistas"]

@@ -6,6 +6,7 @@ import {
   DataTable,
   DocumentViewer,
   Drawer,
+  ExportarClassificacaoButton,
   IconFileText,
   KeyValue,
   PageHeader,
@@ -163,6 +164,7 @@ export default function AdminInscricoesPage() {
       <PageHeader
         title="Inscrições"
         description="Todas as inscrições enviadas, de todas as bolsas."
+        action={<ExportarClassificacaoButton />}
       />
       {erro && <Alert tone="error">{erro}</Alert>}
       <div className="mb-4">

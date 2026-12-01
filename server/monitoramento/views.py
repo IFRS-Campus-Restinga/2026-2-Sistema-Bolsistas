@@ -1,4 +1,5 @@
 from collections import Counter
+from re import fullmatch
 
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -34,13 +35,31 @@ class ContadoresMenuView(APIView):
         return Response(contadores_do_menu(request.user))
 
 
+def _ano_do_filtro(request):
+    ano = request.query_params.get("ano", "").strip()
+    if ano and not fullmatch(r"[0-9]{4}", ano):
+        raise ValidationError({"ano": "Informe o ano com quatro dígitos."})
+    return ano or None
+
+
+def _anos_dos_editais():
+    codigos = Edital.objects.values_list("ano_codigo", flat=True)
+    return sorted(
+        {codigo[:4] for codigo in codigos if fullmatch(r"[0-9]{4}", codigo[:4])}, reverse=True
+    )
+
+
 class PainelAreaView(APIView):
     """Início do coordenador de área: indicadores, pendências e próximos prazos (US92)."""
 
     permission_classes = [IsAuthenticated, IsCoordenadorArea]
 
     def get(self, request):
-        return Response(painel_da_area(request.user))
+        ano = _ano_do_filtro(request)
+        editais = Edital.objects.filter(ano_codigo__startswith=f"{ano}-") if ano else None
+        return Response(
+            {**painel_da_area(request.user, editais=editais), "anos": _anos_dos_editais()}
+        )
 
 
 class PainelCoordenadorProjetoView(APIView):
@@ -220,12 +239,17 @@ class PainelAdministrativoView(APIView):
     permission_classes = [IsAuthenticated, IsAdministrador]
 
     def get(self, request):
+        ano = _ano_do_filtro(request)
+        editais_do_ano = Edital.objects.filter(ano_codigo__startswith=f"{ano}-") if ano else None
+        queryset = editais_do_ano if ano else Edital.objects.all()
         editais = list(
-            Edital.objects.exclude(status=Edital.Status.RASCUNHO).order_by("-ano_codigo", "-pk")
+            queryset.exclude(status=Edital.Status.RASCUNHO).order_by("-ano_codigo", "-pk")
         )
         edital = _edital_do_filtro(request, editais)
 
         bolsas = Bolsa.objects.all()
+        if ano:
+            bolsas = bolsas.filter(edital__in=editais_do_ano)
         if edital:
             bolsas = bolsas.filter(edital=edital)
 
@@ -248,6 +272,7 @@ class PainelAdministrativoView(APIView):
 
         return Response(
             {
+                "anos": _anos_dos_editais(),
                 "editais": [
                     {
                         "id": item.pk,
@@ -295,6 +320,8 @@ class PainelAdministrativoView(APIView):
                     ).count(),
                 },
                 "atividade_recente": LogAuditoriaSerializer(logs, many=True).data,
-                "visao_geral": painel_do_admin(),
+                "visao_geral": painel_do_admin(
+                    editais=editais_do_ano, bolsas=bolsas if ano else None
+                ),
             }
         )

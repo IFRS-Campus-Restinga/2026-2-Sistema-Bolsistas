@@ -450,6 +450,28 @@ class MeuVinculoSerializer(serializers.ModelSerializer):
         return _desligamento(vinculo, self.context.get("request"))
 
 
+class VinculoDaAreaSerializer(serializers.ModelSerializer):
+    aluno_nome = serializers.CharField(source="aluno.nome", read_only=True)
+    projeto_id = serializers.IntegerField(source="bolsa.projeto_id", read_only=True)
+    projeto_titulo = serializers.CharField(source="bolsa.projeto.titulo", read_only=True)
+    edital_id = serializers.IntegerField(source="bolsa.edital_id", read_only=True)
+    edital_codigo = serializers.CharField(source="bolsa.edital.ano_codigo", read_only=True)
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+
+    class Meta:
+        model = VinculoBolsista
+        fields = [
+            "id",
+            "aluno_nome",
+            "projeto_id",
+            "projeto_titulo",
+            "edital_id",
+            "edital_codigo",
+            "status",
+            "status_display",
+        ]
+
+
 class VinculoDoCoordenadorSerializer(serializers.ModelSerializer):
     """Bolsista visto pelo coordenador do projeto, com a situação do relatório final."""
 

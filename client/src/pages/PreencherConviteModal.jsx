@@ -56,6 +56,9 @@ export default function PreencherConviteModal({ convite, onFechar, onAtualizado,
   const [matricula, setMatricula] = useState(
     convite.documentos.find((d) => d.tipo === 'COMPROVANTE_MATRICULA') ?? null
   )
+  const [identidade, setIdentidade] = useState(
+    convite.documentos.find((d) => d.tipo === 'IDENTIDADE') ?? null
+  )
   const [adicionais, setAdicionais] = useState(
     convite.documentos
       .filter((d) => d.tipo === 'ADICIONAL')
@@ -91,33 +94,16 @@ export default function PreencherConviteModal({ convite, onFechar, onAtualizado,
     await vinculoDiretoFetch(`/documentos/${documentoId}/`, { method: 'DELETE' })
   }
 
-  async function selecionarHistorico(arquivo) {
+  async function selecionarDocumento(tipo, atual, guardar, arquivo) {
     setProcessando(true)
     setErro('')
     try {
       if (!arquivo) {
-        if (historico) await removerDocumentoRemoto(historico.id)
-        setHistorico(null)
+        if (atual) await removerDocumentoRemoto(atual.id)
+        guardar(null)
         return
       }
-      setHistorico(await enviarDocumento('HISTORICO_ESCOLAR', arquivo))
-    } catch (err) {
-      setErro(err.message)
-    } finally {
-      setProcessando(false)
-    }
-  }
-
-  async function selecionarMatricula(arquivo) {
-    setProcessando(true)
-    setErro('')
-    try {
-      if (!arquivo) {
-        if (matricula) await removerDocumentoRemoto(matricula.id)
-        setMatricula(null)
-        return
-      }
-      setMatricula(await enviarDocumento('COMPROVANTE_MATRICULA', arquivo))
+      guardar(await enviarDocumento(tipo, arquivo))
     } catch (err) {
       setErro(err.message)
     } finally {
@@ -270,7 +256,9 @@ export default function PreencherConviteModal({ convite, onFechar, onAtualizado,
       <FormField label="Histórico Escolar (obrigatório)">
         <FileField
           value={historico?.nome_original || ''}
-          onChange={selecionarHistorico}
+          onChange={(arquivo) =>
+            selecionarDocumento('HISTORICO_ESCOLAR', historico, setHistorico, arquivo)
+          }
           disabled={processando}
         />
         <DecisaoDoDocumento documento={historico} />
@@ -279,10 +267,24 @@ export default function PreencherConviteModal({ convite, onFechar, onAtualizado,
       <FormField label="Comprovante de Matrícula (obrigatório)">
         <FileField
           value={matricula?.nome_original || ''}
-          onChange={selecionarMatricula}
+          onChange={(arquivo) =>
+            selecionarDocumento('COMPROVANTE_MATRICULA', matricula, setMatricula, arquivo)
+          }
           disabled={processando}
         />
         <DecisaoDoDocumento documento={matricula} />
+      </FormField>
+
+      <FormField label="Documento de identidade (opcional)">
+        <FileField
+          value={identidade?.nome_original || ''}
+          accept=".pdf,.jpg,.jpeg,.png"
+          onChange={(arquivo) =>
+            selecionarDocumento('IDENTIDADE', identidade, setIdentidade, arquivo)
+          }
+          disabled={processando}
+        />
+        <DecisaoDoDocumento documento={identidade} />
       </FormField>
 
       <FormField label="Link do Lattes (opcional)">

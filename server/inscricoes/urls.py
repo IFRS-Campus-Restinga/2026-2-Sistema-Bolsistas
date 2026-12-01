@@ -12,6 +12,7 @@ from .views import (
     DocumentoArquivoView,
     DocumentoDeleteView,
     DocumentoListCreateView,
+    EditarRecursoView,
     EnviarInscricaoView,
     HomologarInscricaoView,
     IndeferirInscricaoView,
@@ -32,6 +33,7 @@ urlpatterns = [
     path("<int:pk>/bolsa/", BolsaInscricaoDetailView.as_view(), name="inscricao-bolsa"),
     path("<int:inscricao_pk>/recursos/", RecursosInscricaoView.as_view(), name="recursos"),
     path("recursos/<int:pk>/julgar/", JulgarRecursoView.as_view(), name="recurso-julgar"),
+    path("recursos/<int:pk>/", EditarRecursoView.as_view(), name="recurso-editar"),
     path(
         "recursos/anexos/<int:pk>/arquivo/", AnexoRecursoArquivoView.as_view(), name="recurso-anexo"
     ),

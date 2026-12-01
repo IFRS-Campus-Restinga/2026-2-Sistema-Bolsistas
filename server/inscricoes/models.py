@@ -1,5 +1,5 @@
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
 from django.db.models.signals import pre_delete
 from django.dispatch import receiver
@@ -56,6 +56,7 @@ class Inscricao(models.Model):
 class TipoDocumento(models.TextChoices):
     HISTORICO_ESCOLAR = "HISTORICO_ESCOLAR", "Histórico Escolar"
     COMPROVANTE_MATRICULA = "COMPROVANTE_MATRICULA", "Comprovante de Matrícula"
+    IDENTIDADE = "IDENTIDADE", "Documento de identidade"
     ADICIONAL = "ADICIONAL", "Documento adicional"
 
 
@@ -175,6 +176,8 @@ class Recurso(models.Model):
         max_length=15, choices=StatusRecurso.choices, default=StatusRecurso.PENDENTE
     )
     criado_em = models.DateTimeField(auto_now_add=True)
+    # Última edição pelo aluno (#578); o histórico de cada edição fica na auditoria.
+    editado_em = models.DateTimeField(null=True, blank=True)
     julgado_em = models.DateTimeField(null=True, blank=True)
     justificativa_julgamento = models.TextField(blank=True, default="")
     responsavel_julgamento = models.ForeignKey(
@@ -198,6 +201,14 @@ class Recurso(models.Model):
     def __str__(self):
         return f"Recurso {self.pk} da inscrição {self.inscricao_id}"
 
+    def pode_editar(self):
+        return (
+            self.etapa == EtapaRecurso.HOMOLOGACAO
+            and self.status == StatusRecurso.PENDENTE
+            and self.julgado_em is None
+            and self.inscricao.bolsa.edital.janela_recurso_homologacao_aberta()
+        )
+
 
 def caminho_anexo_recurso(instance, filename):
     return f"recursos/{instance.recurso_id}/{filename}"
@@ -214,4 +225,5 @@ class AnexoRecurso(models.Model):
 
 @receiver(pre_delete, sender=AnexoRecurso)
 def _remover_anexo_recurso_do_disco(sender, instance, **kwargs):
-    instance.arquivo.delete(save=False)
+    arquivo = instance.arquivo
+    transaction.on_commit(lambda: arquivo.delete(save=False), using=kwargs["using"], robust=True)

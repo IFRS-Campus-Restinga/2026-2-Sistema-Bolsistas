@@ -37,6 +37,10 @@ export function documentosParaViewer(documentos, dono) {
 export async function baixarArquivo(url, nome) {
   const response = await arquivoFetch(url)
   if (!response.ok) throw new Error('Não foi possível baixar o arquivo.')
+  await baixarResposta(response, nome)
+}
+
+export async function baixarResposta(response, nome) {
   const endereco = URL.createObjectURL(await response.blob())
   const link = document.createElement('a')
   link.href = endereco

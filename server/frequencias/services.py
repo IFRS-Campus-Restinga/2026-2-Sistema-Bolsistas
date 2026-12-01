@@ -18,6 +18,7 @@ from bolsistas.models import (
     VinculoBolsista,
 )
 from bolsistas.regras import bolsas_vencidas, relatorio_do_vinculo
+from bolsistas.services import vinculos_da_area
 from editais.models import Edital
 
 from .comprovantes import declaracao_texto, situacao_do_prazo
@@ -33,17 +34,6 @@ from .regras import (
     status_do_mes,
 )
 from .serializers import FrequenciaSerializer, representar_mes
-
-
-def vinculos_da_area(usuario):
-    area = usuario.perfil_coordenador_area.tipo_area
-    return VinculoBolsista.objects.filter(
-        bolsa__tipo__in=[area, TipoBolsa.INDISSOCIAVEL]
-    ).select_related(
-        "aluno",
-        "bolsa__edital",
-        "bolsa__projeto__coordenador_projeto__usuario",
-    )
 
 
 def frequencias_indexadas(vinculos):
@@ -262,12 +252,14 @@ def _desligamentos_parados(vinculos, hoje):
     return parados
 
 
-def pendencias_da_area(usuario, hoje=None):
+def pendencias_da_area(usuario, hoje=None, bolsas=None):
     """Frequências e relatórios em atraso, agrupados por bolsa e coordenador (US58)."""
     hoje = hoje or timezone.localdate()
+    queryset = vinculos_da_area(usuario)
+    if bolsas is not None:
+        queryset = queryset.filter(bolsa__in=bolsas)
     vinculos = list(
-        vinculos_da_area(usuario)
-        .exclude(bolsa__status=StatusBolsa.ENCERRADA)
+        queryset.exclude(bolsa__status=StatusBolsa.ENCERRADA)
         .select_related("relatorio_final")
         .order_by("bolsa__projeto__coordenador_projeto__usuario__nome", "bolsa__projeto__titulo")
     )

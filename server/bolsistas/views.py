@@ -1,7 +1,10 @@
+from pathlib import Path
+
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework import generics, status
 from rest_framework.exceptions import ValidationError
@@ -15,6 +18,7 @@ from accounts.permissions import IsAluno, IsCoordenadorArea, IsCoordenadorProjet
 from auditoria.models import AcaoAuditoria, EntidadeAuditoria
 from auditoria.services import registrar_log
 from bolsas.models import Bolsa, StatusBolsa, TipoBolsa, fim_vigencia_efetivo
+from inscricoes.models import Documento, TipoDocumento
 from notificacoes.services import (
     Destino,
     Notificacao,
@@ -24,6 +28,7 @@ from notificacoes.services import (
 from vinculo_direto.models import ConviteVinculoDireto, StatusConvite
 
 from .comprovantes import pdf_do_comprovante_desligamento, protocolo_do_desligamento
+from .encerramento import processo_do_vinculo
 from .models import (
     OrigemDesligamento,
     OrigemVinculo,
@@ -61,10 +66,11 @@ from .serializers import (
     SolicitacaoDesligamentoSerializer,
     SolicitacaoRelatorioSerializer,
     TermoCompromissoSerializer,
+    VinculoDaAreaSerializer,
     VinculoDiretoDaAreaSerializer,
     VinculoDoCoordenadorSerializer,
 )
-from .services import atualizar_status_preenchimento, efetivar_desligamento
+from .services import atualizar_status_preenchimento, efetivar_desligamento, vinculos_da_area
 from .termos import motivo_dados_termo_incompletos, termo_atual_do_aluno
 
 
@@ -155,6 +161,125 @@ def _vinculo_acessivel_para_termo(usuario, pk, travar=False):
             queryset, pk=pk, bolsa__projeto__coordenador_projeto__usuario=usuario
         )
     raise Http404
+
+
+class VinculosDaAreaView(generics.ListAPIView):
+    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+    serializer_class = VinculoDaAreaSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return vinculos_da_area(self.request.user).order_by("aluno__nome", "id")
+
+
+class DocumentosVinculoDaAreaView(APIView):
+    permission_classes = [IsAuthenticated, IsCoordenadorArea]
+
+    def get(self, request, pk, tipo=None):
+        vinculo = get_object_or_404(
+            vinculos_da_area(request.user).select_related(
+                "aluno__perfil_aluno__dados_bancarios", "termo_compromisso", "indicacao"
+            ),
+            pk=pk,
+        )
+        perfil = getattr(vinculo.aluno, "perfil_aluno", None)
+        banco = getattr(perfil, "dados_bancarios", None)
+        arquivos = self._arquivos(vinculo, banco)
+        headers = {"Cache-Control": "private, no-store"}
+        if tipo is not None:
+            if tipo not in arquivos:
+                raise Http404
+            rotulo, campo, nome = arquivos[tipo]
+            try:
+                arquivo = campo.open("rb")
+            except (OSError, ValueError):
+                raise Http404("Arquivo não encontrado.") from None
+            return FileResponse(
+                arquivo, as_attachment=True, filename=nome or Path(campo.name).name, headers=headers
+            )
+
+        documentos = [
+            {
+                "id": chave,
+                "tipo_display": rotulo,
+                "nome_original": nome or Path(campo.name).name,
+                "arquivo": request.build_absolute_uri(
+                    reverse("bolsistas:documento-vinculo-area", kwargs={"pk": pk, "tipo": chave})
+                ),
+            }
+            for chave, (rotulo, campo, nome) in arquivos.items()
+        ]
+        return Response(
+            {
+                "dados_bancarios": (
+                    {"banco": banco.banco, "agencia": banco.agencia, "conta": banco.conta}
+                    if banco
+                    else None
+                ),
+                "autorizacao_dados_em": perfil.autorizacao_dados_em if perfil else None,
+                "documentos": documentos,
+            },
+            headers=headers,
+        )
+
+    @staticmethod
+    def _arquivos(vinculo, banco):
+        arquivos = {}
+        termo = getattr(vinculo, "termo_compromisso", None)
+        if termo:
+            arquivos.update(
+                {
+                    "termo-final": (
+                        "Termo de compromisso final",
+                        termo.arquivo_assinado,
+                        termo.nome_original_assinado,
+                    ),
+                    "termo-aluno": (
+                        "Termo assinado pelo aluno",
+                        termo.arquivo_assinado_aluno,
+                        termo.nome_original_assinado_aluno,
+                    ),
+                    "termo-gerado": ("Termo de compromisso gerado", termo.arquivo_gerado, ""),
+                }
+            )
+        if banco:
+            arquivos["comprovante-bancario"] = ("Comprovante bancário", banco.comprovante, "")
+
+        # Encerramento (#575): relatório final e termos de desligamento.
+        relatorio = relatorio_do_vinculo(vinculo)
+        if relatorio:
+            arquivos["relatorio-final"] = (
+                "Relatório final",
+                relatorio.arquivo,
+                relatorio.nome_original,
+            )
+        processo = processo_do_vinculo(vinculo)
+        if processo:
+            arquivos["termo-desligamento-aluno"] = (
+                "Termo de desligamento assinado pelo aluno",
+                processo.termo_aluno,
+                processo.nome_original_termo_aluno,
+            )
+            arquivos["termo-desligamento-final"] = (
+                "Termo de desligamento final",
+                processo.termo_final,
+                processo.nome_original_termo_final,
+            )
+
+        origem = (
+            {"inscricao_id": vinculo.indicacao.inscricao_id}
+            if vinculo.indicacao_id
+            else {"convite_id": vinculo.convite_id}
+        )
+        tipos = {
+            TipoDocumento.IDENTIDADE: ("identidade", "Documento de identidade"),
+            TipoDocumento.COMPROVANTE_MATRICULA: ("atestado", "Atestado de matrícula"),
+        }
+        documentos = Documento.objects.filter(tipo__in=tipos, **origem).order_by("enviado_em", "pk")
+        for documento in documentos:
+            chave, rotulo = tipos[documento.tipo]
+            arquivos[chave] = (rotulo, documento.arquivo, documento.nome_original)
+        return {chave: dados for chave, dados in arquivos.items() if dados[1]}
 
 
 def _perfil_completo_para_termo(aluno):

@@ -11,8 +11,8 @@ from rest_framework.views import APIView
 
 from accounts.models import Usuario
 from accounts.permissions import IsAdministrador, IsAluno, IsCoordenadorProjeto
-from auditoria.models import EntidadeAuditoria
-from auditoria.services import justificativa_obrigatoria, registrar_intervencao
+from auditoria.models import AcaoAuditoria, EntidadeAuditoria
+from auditoria.services import justificativa_obrigatoria, registrar_intervencao, registrar_log
 from bolsas.models import Bolsa, StatusBolsa
 from bolsas.serializers import BolsaSerializer
 from editais.models import Edital
@@ -40,6 +40,7 @@ from .serializers import (
     CandidatoSerializer,
     DecisaoDocumentoSerializer,
     DocumentoSerializer,
+    EdicaoRecursoSerializer,
     EnvioRecursoSerializer,
     IndeferimentoSerializer,
     InscricaoAdministradorSerializer,
@@ -483,6 +484,14 @@ def resposta_recursos(inscricao, request):
     }
 
 
+def salvar_anexos_recurso(recurso, anexos, arquivos_salvos):
+    for arquivo in anexos:
+        anexo = AnexoRecurso(recurso=recurso, nome_original=arquivo.name)
+        anexo.arquivo.save(arquivo.name, arquivo, save=False)
+        arquivos_salvos.append((anexo.arquivo.storage, anexo.arquivo.name))
+        anexo.save()
+
+
 class RecursosInscricaoView(APIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
@@ -524,11 +533,7 @@ class RecursosInscricaoView(APIView):
                     justificativa=serializer.validated_data["justificativa"],
                     motivo_contestado=inscricao.justificativa_indeferimento,
                 )
-                for arquivo in serializer.validated_data["anexos"]:
-                    anexo = AnexoRecurso(recurso=recurso, nome_original=arquivo.name)
-                    anexo.arquivo.save(arquivo.name, arquivo, save=False)
-                    arquivos_salvos.append((anexo.arquivo.storage, anexo.arquivo.name))
-                    anexo.save()
+                salvar_anexos_recurso(recurso, serializer.validated_data["anexos"], arquivos_salvos)
                 bolsa = inscricao.bolsa
                 Notificacao.para(coordenador_do_projeto(bolsa)).aviso().titulo(
                     "Novo recurso de homologação"
@@ -546,6 +551,83 @@ class RecursosInscricaoView(APIView):
                 raise ValidationError(
                     {"detail": "Já existe um recurso pendente para esta inscrição e etapa."}
                 ) from exc
+            raise
+
+
+class EditarRecursoView(APIView):
+    permission_classes = [IsAuthenticated, IsAluno]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def patch(self, request, pk):
+        arquivos_salvos = []
+        try:
+            with transaction.atomic():
+                referencia = get_object_or_404(Recurso, pk=pk, inscricao__aluno=request.user)
+                inscricao = get_object_or_404(
+                    Inscricao.objects.select_for_update(),
+                    pk=referencia.inscricao_id,
+                    aluno=request.user,
+                )
+                recurso = get_object_or_404(
+                    Recurso.objects.select_for_update(), pk=pk, inscricao=inscricao
+                )
+                if not recurso.pode_editar():
+                    raise ValidationError(
+                        {
+                            "detail": "O recurso só pode ser editado dentro do prazo e antes do julgamento."
+                        }
+                    )
+                dados = request.data
+                if hasattr(dados, "getlist"):
+                    dados = {
+                        "justificativa": dados.get("justificativa"),
+                        "anexos": request.FILES.getlist("anexos"),
+                        "remover_anexos": dados.getlist("remover_anexos"),
+                    }
+                serializer = EdicaoRecursoSerializer(recurso, data=dados)
+                serializer.is_valid(raise_exception=True)
+                dados = serializer.validated_data
+                texto_alterado = dados["justificativa"] != recurso.justificativa
+                removidos = list(
+                    recurso.anexos.filter(pk__in=dados["remover_anexos"]).values_list(
+                        "nome_original", flat=True
+                    )
+                )
+                recurso.justificativa = dados["justificativa"]
+                recurso.editado_em = timezone.now()
+                recurso.save(update_fields=["justificativa", "editado_em"])
+                recurso.anexos.filter(pk__in=dados["remover_anexos"]).delete()
+                salvar_anexos_recurso(recurso, dados["anexos"], arquivos_salvos)
+
+                mudancas = []
+                if texto_alterado:
+                    mudancas.append("argumentos alterados")
+                if dados["anexos"]:
+                    nomes = ", ".join(arquivo.name for arquivo in dados["anexos"])
+                    mudancas.append(f"anexos incluídos: {nomes}")
+                if removidos:
+                    mudancas.append(f"anexos removidos: {', '.join(removidos)}")
+                resumo = "; ".join(mudancas) or "sem alterações de conteúdo"
+                protocolo = protocolo_do_recurso(recurso)
+                registrar_log(
+                    usuario=request.user,
+                    acao=AcaoAuditoria.ATUALIZACAO,
+                    entidade=EntidadeAuditoria.INSCRICAO,
+                    entidade_id=inscricao.pk,
+                    descricao=f"Recurso {protocolo} editado pelo aluno ({resumo}).",
+                )
+                bolsa = inscricao.bolsa
+                Notificacao.para(coordenador_do_projeto(bolsa)).aviso().titulo(
+                    "Recurso de homologação editado"
+                ).mensagem(
+                    f"{request.user.nome} editou o recurso {protocolo} da bolsa do projeto "
+                    f'"{bolsa.projeto.titulo}" ({resumo}). Revise antes de julgar.'
+                ).destino(Destino.PROJETO_SELECAO).enviar()
+                resultado = RecursoSerializer(recurso, context={"request": request}).data
+            return Response(resultado)
+        except Exception:
+            for storage, nome in arquivos_salvos:
+                storage.delete(nome)
             raise
 
 

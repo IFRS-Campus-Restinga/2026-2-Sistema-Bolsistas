@@ -313,6 +313,19 @@ class PainelAdministrativoTests(APITestCase):
             },
         )
 
+    def test_filtro_por_ano_restringe_funil_e_indicadores(self):
+        self.client.force_authenticate(self.administrador)
+        resposta = self.client.get(self.url, {"ano": "2025"})
+        self.assertEqual(resposta.status_code, 200)
+        dados = resposta.data
+        self.assertEqual(dados["anos"], ["2026", "2025"])
+        self.assertEqual([item["id"] for item in dados["editais"]], [self.outro_edital.pk])
+        self.assertEqual(dados["funil"]["enviadas"], 1)
+        self.assertEqual(dados["vagas"]["total"], 2)
+        self.assertEqual(dados["visao_geral"]["bolsas_ativas"], 0)
+        self.assertEqual(dados["visao_geral"]["editais_rascunho"], 0)
+        self.assertEqual(self.client.get(self.url, {"ano": "25"}).status_code, 400)
+
     def test_sem_filtro_soma_todos_os_editais(self):
         response = self.consultar()
 
@@ -534,6 +547,35 @@ class PainelAreaTests(CenarioFrequencia):
             {"SOLICITADA": 1, "ABERTA": 1, "EM_SELECAO": 0, "PREENCHIDA": 1},
         )
         self.assertEqual(dados["total_bolsas"], 3)
+
+    def test_filtro_por_ano_restringe_bolsas_pendencias_e_prazos(self):
+        outro_edital = Edital.objects.create(
+            nome="Edital anterior",
+            ano_codigo="2025-001",
+            status=Edital.Status.EM_VIGOR,
+            data_resultado=timezone.localdate() + timedelta(days=3),
+            link_documento_oficial="https://example.com/edital",
+        )
+        for tipo, status in (
+            ("INDISSOCIAVEL", StatusBolsa.ABERTA),
+            ("ENSINO", StatusBolsa.SOLICITADA),
+            ("PESQUISA", StatusBolsa.ABERTA),
+        ):
+            bolsa = self.nova_bolsa(tipo, status)
+            bolsa.edital = outro_edital
+            bolsa.save(update_fields=["edital"])
+
+        self.client.force_authenticate(self.area)
+        resposta = self.client.get(self.url, {"ano": "2025"})
+        self.assertEqual(resposta.status_code, 200)
+        dados = resposta.data
+        self.assertEqual(dados["anos"], ["2026", "2025"])
+        self.assertEqual(dados["bolsas_da_area"], 1)
+        self.assertEqual(dados["bolsistas_ativos"], 0)
+        self.assertEqual(dados["atencao"]["solicitacoes"], 1)
+        self.assertEqual(dados["atencao"]["frequencias_em_atraso"], 0)
+        self.assertEqual([prazo["edital"] for prazo in dados["proximos_prazos"]], ["2025-001"])
+        self.assertEqual(self.client.get(self.url, {"ano": "inválido"}).status_code, 400)
 
     def test_vigencia_encerrada_sem_finalizacao_requer_atencao(self):
         self.bolsa.data_fim_vigencia = timezone.localdate() - timedelta(days=1)

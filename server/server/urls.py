@@ -16,7 +16,6 @@ Including another URLconf
 """
 
 from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path, re_path
 
@@ -43,13 +42,12 @@ urlpatterns = [
 
 # As rotas de /media/ precisam vir ANTES do catch-all do React,
 # senão /media/... cai no index_view e o arquivo nunca é entregue.
-if settings.ARMAZENAMENTO_DRIVE:
-    # Com o Drive não há arquivo em disco: a view busca no storage (só a ementa é pública).
+# Com o Drive ou em dev, a mesma view atende: só a ementa dos projetos é pública; os demais
+# arquivos (documentos, comprovantes, termos, relatórios) saem pelas views de download, que
+# checam permissão. Em produção sem Drive, quem serve /media/ é o servidor web.
+if settings.ARMAZENAMENTO_DRIVE or settings.DEBUG:
     # O Django prefixa MEDIA_URL com "/" em tempo de execução; a rota não pode começar com ela.
     urlpatterns += [path(f"{settings.MEDIA_URL.lstrip('/')}<path:caminho>", media_view)]
-elif settings.DEBUG:
-    # Em dev, sem Drive, o Django serve os uploads direto de MEDIA_ROOT.
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 
 ## A rota que entrega o React deve permanecer por último.
 urlpatterns += [re_path(r"^(?!api/).*$", index_view)]

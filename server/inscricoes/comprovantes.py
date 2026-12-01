@@ -85,6 +85,16 @@ def dados_do_comprovante_recurso(recurso):
             {"rotulo": "Projeto", "valor": bolsa.projeto.titulo},
             {"rotulo": "Inscrição", "valor": protocolo_da_inscricao(inscricao) or "—"},
             {"rotulo": "Enviado em", "valor": f"{enviado:%d/%m/%Y às %H:%M}"},
+            *(
+                [
+                    {
+                        "rotulo": "Editado em",
+                        "valor": f"{timezone.localtime(recurso.editado_em):%d/%m/%Y às %H:%M}",
+                    }
+                ]
+                if recurso.editado_em
+                else []
+            ),
         ],
         "situacao": {"status": status, "rotulo": rotulo},
         "documentos": [anexo.nome_original for anexo in recurso.anexos.all()],

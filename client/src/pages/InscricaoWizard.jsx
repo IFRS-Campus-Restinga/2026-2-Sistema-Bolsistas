@@ -95,6 +95,9 @@ export default function InscricaoWizard({ bolsa, inscricaoExistente, onFechar, o
   const [matricula, setMatricula] = useState(
     inscricaoExistente?.documentos.find((d) => d.tipo === 'COMPROVANTE_MATRICULA') ?? null
   )
+  const [identidade, setIdentidade] = useState(
+    inscricaoExistente?.documentos.find((d) => d.tipo === 'IDENTIDADE') ?? null
+  )
   const [adicionais, setAdicionais] = useState(() => {
     const existentes = (inscricaoExistente?.documentos ?? [])
       .filter((d) => d.tipo === 'ADICIONAL')
@@ -250,6 +253,7 @@ export default function InscricaoWizard({ bolsa, inscricaoExistente, onFechar, o
   const anexados = [
     historico && ['Histórico Escolar', historico],
     matricula && ['Comprovante de Matrícula', matricula],
+    identidade && ['Documento de identidade', identidade],
     ...adicionais
       .filter((slot) => slot.documento)
       .map((slot) => ['Documento adicional', slot.documento]),
@@ -290,6 +294,17 @@ export default function InscricaoWizard({ bolsa, inscricaoExistente, onFechar, o
               onPreview={preview(matricula)}
               onChange={(arquivo) =>
                 trocarDocumento('COMPROVANTE_MATRICULA', matricula, arquivo, setMatricula)
+              }
+            />
+          </FormField>
+          <FormField label="Documento de identidade (opcional)">
+            <FileField
+              value={identidade?.nome_original || ''}
+              accept=".pdf,.jpg,.jpeg,.png"
+              disabled={processando}
+              onPreview={preview(identidade)}
+              onChange={(arquivo) =>
+                trocarDocumento('IDENTIDADE', identidade, arquivo, setIdentidade)
               }
             />
           </FormField>

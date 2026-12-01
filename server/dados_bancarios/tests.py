@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.models import Aluno, CoordenadorProjeto, Usuario
+from auditoria.models import LogAuditoria
 from bolsas.models import Bolsa
 from editais.models import Edital
 from inscricoes.models import Inscricao, StatusInscricao
@@ -44,6 +45,7 @@ class MeusDadosBancariosTests(APITestCase):
             "banco": "Banco do Brasil",
             "agencia": "1234-5",
             "conta": "67890-1",
+            "autoriza_uso_dados": "true",
         }
         if incluir_comprovante:
             dados["comprovante"] = SimpleUploadedFile(
@@ -464,6 +466,7 @@ class IdentificacaoTests(APITestCase):
                 "curso": "Informática",
                 "periodo": 3,
                 "data_nascimento": "2000-05-10",
+                "autoriza_uso_dados": True,
             },
             format="json",
         )
@@ -493,6 +496,7 @@ class IdentificacaoTests(APITestCase):
                 "banco": "Banco do Brasil",
                 "agencia": "1234",
                 "conta": "5678-9",
+                "autoriza_uso_dados": "true",
                 "comprovante": SimpleUploadedFile(
                     "c.pdf", b"conteudo", content_type="application/pdf"
                 ),
@@ -502,3 +506,21 @@ class IdentificacaoTests(APITestCase):
 
         self.assertEqual(resposta.status_code, 201, resposta.data)
         self.assertFalse(resposta.data["cadastro_completo"])
+
+    def test_primeiro_salvamento_exige_a_autorizacao_de_uso_dos_dados(self):
+        sem_aceite = self.client.patch(self.url, {"curso": "Informática"}, format="json")
+        com_aceite = self.client.patch(
+            self.url, {"curso": "Informática", "autoriza_uso_dados": True}, format="json"
+        )
+        depois = self.client.patch(self.url, {"curso": "Química"}, format="json")
+
+        self.assertEqual(sem_aceite.status_code, 400)
+        self.assertIn("autoriza_uso_dados", sem_aceite.data)
+        self.assertEqual(com_aceite.status_code, 200, com_aceite.data)
+        self.assertIsNotNone(com_aceite.data["autorizacao_dados_em"])
+        self.assertIn("Lei 13.709/2018", com_aceite.data["texto_autorizacao_dados"])
+        # Depois do aceite, os próximos salvamentos não pedem de novo.
+        self.assertEqual(depois.status_code, 200, depois.data)
+        self.assertTrue(
+            LogAuditoria.objects.filter(descricao__startswith="Aluno autorizou").exists()
+        )
