@@ -15,15 +15,11 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
-from posixpath import normpath
-
 from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
-from django.http import Http404
 from django.urls import include, path, re_path
-from django.views.static import serve
 
+from armazenamento.views import media_view
 from server.views.index_view import index_view
 
 urlpatterns = [
@@ -44,18 +40,14 @@ urlpatterns = [
     path("api/notificacoes/", include("notificacoes.urls")),
 ]
 
-
-def _midia_local(request, path, document_root):
-    pasta = normpath("/" + path.replace("\\", "/")).split("/")[1]
-    if pasta in {"convites", "dados_bancarios", "inscricoes", "termos_compromisso"}:
-        raise Http404
-    return serve(request, path, document_root=document_root)
-
-
-# Em dev o Django serve os uploads públicos; precisa vir ANTES do catch-all do React,
+# As rotas de /media/ precisam vir ANTES do catch-all do React,
 # senão /media/... cai no index_view e o arquivo nunca é entregue.
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, view=_midia_local, document_root=settings.MEDIA_ROOT)
+# Com o Drive ou em dev, a mesma view atende: só a ementa dos projetos é pública; os demais
+# arquivos (documentos, comprovantes, termos, relatórios) saem pelas views de download, que
+# checam permissão. Em produção sem Drive, quem serve /media/ é o servidor web.
+if settings.ARMAZENAMENTO_DRIVE or settings.DEBUG:
+    # O Django prefixa MEDIA_URL com "/" em tempo de execução; a rota não pode começar com ela.
+    urlpatterns += [path(f"{settings.MEDIA_URL.lstrip('/')}<path:caminho>", media_view)]
 
 ## A rota que entrega o React deve permanecer por último.
 urlpatterns += [re_path(r"^(?!api/).*$", index_view)]
